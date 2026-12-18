@@ -100,6 +100,8 @@ async fn test_core_es_modules_served_with_javascript_mime() {
         "/public/js/api.js",
         "/public/js/ws-client.js",
         "/public/js/chat.js",
+        "/public/js/capture.js",
+        "/public/js/whip-whep.js",
         "/public/js/main.js",
     ];
 
@@ -348,6 +350,37 @@ fn test_es_module_imports_and_exports_integrity() {
         );
     }
 
+    let capture_exports = file_exports
+        .get("capture.js")
+        .expect("frontend/public/js/capture.js must exist");
+    for sym in [
+        "MediaCaptureManager",
+        "compressImageFile",
+        "captureCoverBlob",
+    ] {
+        assert!(
+            capture_exports.contains(sym),
+            "capture.js must export {sym}"
+        );
+    }
+
+    let whip_whep_exports = file_exports
+        .get("whip-whep.js")
+        .expect("frontend/public/js/whip-whep.js must exist");
+    for sym in [
+        "getSupportedVideoCodecs",
+        "applyVideoSenderParameters",
+        "applyCodecPreference",
+        "extractRtcStats",
+        "WhipPublisher",
+        "WhepPlayer",
+    ] {
+        assert!(
+            whip_whep_exports.contains(sym),
+            "whip-whep.js must export {sym}"
+        );
+    }
+
     // Verify all relative ES module imports resolve to real files and exported symbols
     for (file_name, content) in &file_contents {
         let stripped = strip_js_comments(content);
@@ -413,4 +446,41 @@ fn test_main_js_clears_loading_overlay_on_ws_failure() {
         error_block.contains("hideLoadingOverlay") || error_block.contains("loadingContainer.style.display"),
         "ws.on('error') must hide #loadingContainer so initial WS errors do not trap the UI"
     );
+}
+
+#[test]
+fn test_capture_and_whip_whep_module_contracts() {
+    let capture_js = std::fs::read_to_string("frontend/public/js/capture.js")
+        .expect("read frontend/public/js/capture.js");
+    for required in [
+        "getDisplayMedia",
+        "getUserMedia",
+        "createMediaStreamDestination",
+        "contentHint",
+        "stopPreviewOnly",
+        "stopAll",
+    ] {
+        assert!(
+            capture_js.contains(required),
+            "capture.js must reference {required}"
+        );
+    }
+
+    let whip_whep_js = std::fs::read_to_string("frontend/public/js/whip-whep.js")
+        .expect("read frontend/public/js/whip-whep.js");
+    for required in [
+        "application/sdp",
+        "application/trickle-ice-sdpfrag",
+        "If-Match",
+        "same-origin",
+        "keepalive",
+        "setCodecPreferences",
+        "setParameters",
+        "degradationPreference",
+    ] {
+        assert!(
+            whip_whep_js.contains(required),
+            "whip-whep.js must reference {required}"
+        );
+    }
 }
