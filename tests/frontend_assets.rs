@@ -102,8 +102,25 @@ async fn test_core_es_modules_served_with_javascript_mime() {
         "/public/js/chat.js",
         "/public/js/capture.js",
         "/public/js/whip-whep.js",
+        "/public/js/p2p-manager.js",
+        "/public/js/player.js",
+        "/public/js/broadcast-panel.js",
         "/public/js/main.js",
     ];
+
+    let mut disk_js_count = 0usize;
+    for entry in std::fs::read_dir("frontend/public/js").expect("read frontend/public/js") {
+        let entry = entry.expect("dir entry");
+        if entry.path().extension().and_then(|e| e.to_str()) == Some("js") {
+            disk_js_count += 1;
+        }
+    }
+    assert_eq!(
+        disk_js_count,
+        paths.len(),
+        "expected exactly {} ES modules in frontend/public/js",
+        paths.len()
+    );
 
     for path in paths {
         let res = router
@@ -381,6 +398,32 @@ fn test_es_module_imports_and_exports_integrity() {
         );
     }
 
+    let p2p_exports = file_exports
+        .get("p2p-manager.js")
+        .expect("frontend/public/js/p2p-manager.js must exist");
+    for sym in ["P2pHostManager", "P2pViewerManager"] {
+        assert!(
+            p2p_exports.contains(sym),
+            "p2p-manager.js must export {sym}"
+        );
+    }
+
+    let player_exports = file_exports
+        .get("player.js")
+        .expect("frontend/public/js/player.js must exist");
+    assert!(
+        player_exports.contains("StagePlayer"),
+        "player.js must export StagePlayer"
+    );
+
+    let panel_exports = file_exports
+        .get("broadcast-panel.js")
+        .expect("frontend/public/js/broadcast-panel.js must exist");
+    assert!(
+        panel_exports.contains("BroadcastPanel"),
+        "broadcast-panel.js must export BroadcastPanel"
+    );
+
     // Verify all relative ES module imports resolve to real files and exported symbols
     for (file_name, content) in &file_contents {
         let stripped = strip_js_comments(content);
@@ -531,4 +574,150 @@ fn test_capture_and_whip_whep_module_contracts() {
         capture_js.contains("NotReadableError"),
         "capture.js must handle NotReadableError on single-handle camera drivers"
     );
+}
+
+fn collect_html_ids(html: &str) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    for quote in ['"', '\''] {
+        let pattern = format!("id={quote}");
+        let mut search_from = 0;
+        while let Some(rel_idx) = html[search_from..].find(&pattern) {
+            let start = search_from + rel_idx + pattern.len();
+            if let Some(end_rel) = html[start..].find(quote) {
+                let id = html[start..start + end_rel].trim();
+                if !id.is_empty() {
+                    ids.insert(id.to_string());
+                }
+                search_from = start + end_rel + 1;
+            } else {
+                break;
+            }
+        }
+    }
+    ids
+}
+
+fn collect_get_element_by_id_calls(js_src: &str) -> Vec<String> {
+    let stripped = strip_js_comments(js_src);
+    let mut ids = Vec::new();
+    let needle = "getElementById";
+    let mut search_from = 0;
+    while let Some(rel_idx) = stripped[search_from..].find(needle) {
+        let after_name = search_from + rel_idx + needle.len();
+        let rest = stripped[after_name..].trim_start();
+        if let Some(after_paren) = rest.strip_prefix('(') {
+            let arg = after_paren.trim_start();
+            if let Some(quote) = arg.chars().next().filter(|&c| c == '\'' || c == '"') {
+                let after_quote = &arg[quote.len_utf8()..];
+                if let Some(end_idx) = after_quote.find(quote) {
+                    let id = &after_quote[..end_idx];
+                    let after_id = after_quote[end_idx + quote.len_utf8()..].trim_start();
+                    if after_id.starts_with(')') && !id.is_empty() {
+                        ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+        search_from = after_name;
+    }
+    ids
+}
+
+#[test]
+fn test_dom_ids_referenced_by_js_exist_in_stream_html() {
+    let html = std::fs::read_to_string("frontend/stream.html")
+        .expect("read frontend/stream.html");
+    let html_ids = collect_html_ids(&html);
+    let dynamic_ids: HashSet<&str> = ["streamVideo"].into_iter().collect();
+
+    let js_dir = Path::new("frontend/public/js");
+    for entry in std::fs::read_dir(js_dir).expect("read frontend/public/js") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("js") {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let content = std::fs::read_to_string(&path).expect("read js file");
+            for id in collect_get_element_by_id_calls(&content) {
+                assert!(
+                    html_ids.contains(&id) || dynamic_ids.contains(id.as_str()),
+                    "{name}: getElementById('{id}') does not exist in frontend/stream.html"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_p2p_player_broadcast_module_contracts() {
+    let p2p_js = std::fs::read_to_string("frontend/public/js/p2p-manager.js")
+        .expect("read frontend/public/js/p2p-manager.js");
+    for required in [
+        "rtc_viewer_ready",
+        "rtc_offer",
+        "rtc_answer",
+        "rtc_ice",
+        "rtc_p2p_failed",
+        "closeAllWithGrace",
+        "replaceVideoTrack",
+        "setMaxBitrate",
+        "extractRtcStats",
+        "remoteDescription",
+    ] {
+        assert!(
+            p2p_js.contains(required),
+            "p2p-manager.js must reference {required}"
+        );
+    }
+
+    let player_js = std::fs::read_to_string("frontend/public/js/player.js")
+        .expect("read frontend/public/js/player.js");
+    for required in [
+        "setOffline",
+        "setBrowserHostPreview",
+        "setObsHostStage",
+        "attachRemoteStream",
+        "updateStatsBadge",
+        "setCover",
+        "streamVideo",
+    ] {
+        assert!(
+            player_js.contains(required),
+            "player.js must reference {required}"
+        );
+    }
+
+    let panel_js = std::fs::read_to_string("frontend/public/js/broadcast-panel.js")
+        .expect("read frontend/public/js/broadcast-panel.js");
+    for required in [
+        "strealome_broadcast_prefs_v1",
+        "getSupportedVideoCodecs",
+        "stopPreviewOnly",
+        "compressImageFile",
+        "captureCoverBlob",
+        "paste",
+    ] {
+        assert!(
+            panel_js.contains(required),
+            "broadcast-panel.js must reference {required}"
+        );
+    }
+
+    let main_js = std::fs::read_to_string("frontend/public/js/main.js")
+        .expect("read frontend/public/js/main.js");
+    for required in [
+        "rtc_prepare_sfu",
+        "rtc_peer_join",
+        "rtc_peer_leave",
+        "rtc_offer",
+        "rtc_answer",
+        "rtc_ice",
+        "rtc_force_stop",
+        "stream_mode_changed",
+        "pagehide",
+    ] {
+        assert!(
+            main_js.contains(required),
+            "main.js must handle {required}"
+        );
+    }
 }
