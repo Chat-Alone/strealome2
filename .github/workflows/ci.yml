@@ -182,6 +182,7 @@ jobs:
 
           PREFIX="$(printf '%s' "${ALIYUN_ACR_ADDR_PREFIX:-}" | tr -d '[:space:]')"
           REPO="$(printf '%s' "${STREALOME_2_ALIYUN_ACR_REPO_NAME:-}" | tr -d '[:space:]')"
+          PREFIX="${PREFIX#/}"
           PREFIX="${PREFIX%/}"
           REPO="${REPO#/}"
           REPO="${REPO%/}"
@@ -189,19 +190,21 @@ jobs:
 
           if [ "${PUSH_ENABLED}" = "true" ]; then
             MISSING_SECRETS=""
-            for VAR_NAME in ALIYUN_ACR_ADDR_PREFIX STREALOME_2_ALIYUN_ACR_REPO_NAME ALIYUN_ACR_USERNAME ALIYUN_ACR_PASSWORD; do
+            if [ -z "${PREFIX}" ] || [ -z "${PREFIX%%/*}" ]; then
+              MISSING_SECRETS="${MISSING_SECRETS} ALIYUN_ACR_ADDR_PREFIX"
+            fi
+            if [ -z "${REPO}" ]; then
+              MISSING_SECRETS="${MISSING_SECRETS} STREALOME_2_ALIYUN_ACR_REPO_NAME"
+            fi
+            for VAR_NAME in ALIYUN_ACR_USERNAME ALIYUN_ACR_PASSWORD; do
               VAL="${!VAR_NAME:-}"
               if [ -z "${VAL//[[:space:]]/}" ]; then
                 MISSING_SECRETS="${MISSING_SECRETS} ${VAR_NAME}"
               fi
             done
             if [ -n "${MISSING_SECRETS}" ]; then
-              echo "::error::Cannot publish Docker image to Aliyun ACR because required secret(s) are missing or empty:${MISSING_SECRETS}" >&2
-              exit 1
-            fi
-            if [ -z "${PREFIX}" ] || [ -z "${REPO}" ]; then
-              echo "::error::ALIYUN_ACR_ADDR_PREFIX or STREALOME_2_ALIYUN_ACR_REPO_NAME resolved to an empty path" >&2
-              exit 1
+              echo "::warning::Skipping Aliyun ACR push (falling back to build-only) because required secret(s) are missing or empty:${MISSING_SECRETS}"
+              PUSH_ENABLED="false"
             fi
           fi
 
