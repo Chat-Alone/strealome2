@@ -91,6 +91,86 @@ impl Jwt {
     }
 }
 
+/// Scoped JWT claims authorizing OBS WHIP publishing into a specific room.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ObsPublishClaims {
+    pub sub: i32,
+    pub room: String,
+    pub ver: u64,
+    pub iat: i64,
+    pub exp: i64,
+    pub dom: JwtDomain,
+}
+
+impl ObsPublishClaims {
+    /// Construct OBS publish claims bound to user `sub`, `room`, and token version `ver`.
+    pub fn new(sub: i32, room: impl Into<String>, ver: u64, exp_duration: Duration) -> Self {
+        let iat = chrono::Utc::now().timestamp();
+        let exp = iat + exp_duration.num_seconds();
+        Self {
+            sub,
+            room: room.into(),
+            ver,
+            iat,
+            exp,
+            dom: JwtDomain::WebSocketStream,
+        }
+    }
+
+    /// Encode these OBS claims as an HS256 JWT.
+    pub fn encode(&self, secret: &str) -> Result<String, Error> {
+        let header = Header::new(jsonwebtoken::Algorithm::HS256);
+        let key = EncodingKey::from_secret(secret.as_bytes());
+        encode(&header, self, &key)
+    }
+
+    /// Decode and validate signature and `exp` of an OBS publish token.
+    pub fn decode(token: &str, secret: &str) -> Result<Self, Error> {
+        let key = DecodingKey::from_secret(secret.as_bytes());
+        let validation = Validation::new(jsonwebtoken::Algorithm::HS256);
+        jsonwebtoken::decode::<Self>(token, &key, &validation).map(|data| data.claims)
+    }
+
+    /// Verify domain, room link, current host ID, token version, and strict expiry timestamp.
+    pub fn verify_for_room(&self, room_link: &str, expected_host_id: i32, expected_ver: u64) -> bool {
+        self.dom == JwtDomain::WebSocketStream
+            && self.room == room_link
+            && self.sub == expected_host_id
+            && self.ver == expected_ver
+            && chrono::Utc::now().timestamp() < self.exp
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_obs_publish_claims_verification_and_strict_expiry() {
+        let secret = "jwt-test-secret";
+        let claims = ObsPublishClaims::new(42, "roomA", 3, Duration::hours(1));
+        let token = claims.encode(secret).unwrap();
+        let decoded = ObsPublishClaims::decode(&token, secret).unwrap();
+
+        assert!(decoded.verify_for_room("roomA", 42, 3));
+        assert!(!decoded.verify_for_room("roomB", 42, 3));
+        assert!(!decoded.verify_for_room("roomA", 43, 3));
+        assert!(!decoded.verify_for_room("roomA", 42, 4));
+
+        // Even within jsonwebtoken's 60s leeway, verify_for_room rejects expired claims.
+        let mut expired = claims.clone();
+        expired.exp = chrono::Utc::now().timestamp() - 5;
+        let expired_tok = expired.encode(secret).unwrap();
+        let decoded_expired = ObsPublishClaims::decode(&expired_tok, secret).unwrap();
+        assert!(!decoded_expired.verify_for_room("roomA", 42, 3));
+
+        // Wrong domain is rejected.
+        let mut wrong_dom = claims;
+        wrong_dom.dom = JwtDomain::Http;
+        assert!(!wrong_dom.verify_for_room("roomA", 42, 3));
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JwtAuthMethod {
     Cookie, Headers, Query,

@@ -26,15 +26,12 @@ pub struct AppConfig {
     #[arg(long = "db-path", env = "DB_PATH", default_value = "res/sqlite.db")]
     pub db_path: String,
 
-    #[allow(dead_code)]
     #[arg(long = "liveion-url", env = "LIVEION_INTERNAL_URL", default_value = "http://127.0.0.1:7777")]
     pub liveion_internal_url: String,
 
-    #[allow(dead_code)]
     #[arg(long = "liveion-secret", env = "LIVEION_SECRET")]
     pub liveion_secret: Option<String>,
 
-    #[allow(dead_code)]
     #[arg(
         long = "stun-urls",
         env = "PUBLIC_STUN_URLS",
@@ -42,15 +39,12 @@ pub struct AppConfig {
     )]
     pub public_stun_urls: String,
 
-    #[allow(dead_code)]
     #[arg(long = "room-release-secs", env = "ROOM_RELEASE_SECS", default_value_t = 15)]
     pub room_release_secs: u64,
 
-    #[allow(dead_code)]
     #[arg(long = "max-cover-bytes", env = "MAX_COVER_BYTES", default_value_t = 524_288)]
     pub max_cover_bytes: usize,
 
-    #[allow(dead_code)]
     #[arg(long = "obs-token-exp-hours", env = "OBS_TOKEN_EXP_HOURS", default_value_t = 24)]
     pub obs_token_exp_hours: i64,
 }
@@ -82,7 +76,6 @@ impl AppConfig {
     }
 
     /// Parse comma-separated STUN URLs into `IceServerConfig` entries.
-    #[allow(dead_code)]
     pub fn ice_servers(&self) -> Vec<IceServerConfig> {
         self.public_stun_urls
             .split(',')
@@ -105,13 +98,11 @@ impl AppConfig {
     }
 
     /// Grace period before releasing an empty room.
-    #[allow(dead_code)]
     pub fn room_release_duration(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.room_release_secs)
     }
 
     /// OBS publish token expiration duration.
-    #[allow(dead_code)]
     pub fn obs_token_exp_duration(&self) -> chrono::Duration {
         chrono::Duration::hours(self.obs_token_exp_hours)
     }

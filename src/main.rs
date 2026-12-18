@@ -1,13 +1,8 @@
-mod config;
-mod controller;
-mod model;
-mod repository;
-mod service;
-
 use std::sync::Arc;
 use tokio::task::JoinHandle;
-use config::AppConfig;
-use repository::{Repo, RepoConfig};
+use strealome::config::AppConfig;
+use strealome::controller;
+use strealome::repository::{Repo, RepoConfig};
 
 async fn ctrl_c_task() -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -17,13 +12,13 @@ async fn ctrl_c_task() -> JoinHandle<()> {
 
 #[tokio::main]
 async fn main() {
-    let cfg = match AppConfig::load() {
+    let cfg = Arc::new(match AppConfig::load() {
         Ok(cfg) => cfg,
         Err(e) => {
             eprintln!("Configuration error: {e}");
             std::process::exit(1);
         }
-    };
+    });
 
     let repo_cfg = RepoConfig {
         url: Some(cfg.db_path.clone()),
@@ -41,16 +36,10 @@ async fn main() {
         }
     };
 
-    let mut serve_task = controller::listen(
-        &cfg.bind_addr,
-        Arc::new(repo),
-        cfg.jwt_secret.clone(),
-        cfg.jwt_exp_duration(),
-        cfg.jwt_long_exp_duration(),
-    ).await;
-    
+    let mut serve_task = controller::listen(cfg, Arc::new(repo)).await;
+
     let mut ctrl_c_task = ctrl_c_task().await;
-    
+
     tokio::select! {
         _ = &mut ctrl_c_task => {
             println!("Ctrl-C received, shutting down.");
