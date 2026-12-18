@@ -3,7 +3,7 @@
 - **日期**: 2026-12-18
 - **适用分支**: `feat/webrtc-upgrade`（与 WebRTC & `live777` 升级一同合入 `main`）
 - **选定方案**: 方案 A（Bun + TypeScript + Playwright 全真浏览器 WebRTC + 真实 `live777` 容器 E2E + GitHub Actions CI & 阿里云 ACR 发布）
-- **状态**: 已评审，待最终批准
+- **状态**: 已确认
 
 ---
 
