@@ -151,7 +151,9 @@ impl Room {
             Entry::Vacant(_) => return Err(RoomError::UserNotInRoom)
         }
         
-        self.sync_event(user_id, ChatEvent::leave(user_id, self.user_len())).await?;
+        if let Err(e) = self.sync_event(user_id, ChatEvent::leave(user_id, self.user_len())).await {
+            eprintln!("leave broadcast loss in room {}: {}", self.link, e);
+        }
         Ok(())
     }
     
@@ -338,7 +340,9 @@ impl Rooms {
         };
 
         let (room, removed_stream) = outcome?;
-        room.sync_event(new_host_id, ChatEvent::transfer(new_host_id)).await?;
+        if let Err(e) = room.sync_event(new_host_id, ChatEvent::transfer(new_host_id)).await {
+            eprintln!("transfer broadcast loss in room {}: {}", room_link, e);
+        }
         Ok(removed_stream)
     }
 
@@ -400,19 +404,38 @@ impl Rooms {
     fn spawn_release_task(rooms: Rooms, room_link: String, delay: Duration) -> JoinHandle<()> {
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
-            // Re-check emptiness and active streams atomically under the DashMap shard lock.
-            if let Some((_, removed_room)) = rooms.rooms.remove_if(&room_link, |_k, room| {
-                room.user_len() == 0 && !room.has_active_streams()
-            }) {
-                let host_id = removed_room.host_id();
+            let my_id = tokio::task::try_id();
+            let removed_host_id = match rooms.rooms.entry(room_link.clone()) {
+                Entry::Vacant(_) => {
+                    rooms.release_tasks.remove_if(&room_link, |_k, handle| {
+                        my_id.map_or(false, |id| handle.id() == id)
+                    });
+                    None
+                }
+                Entry::Occupied(entry) => {
+                    // Remove our handle while still holding the `rooms` shard lock (preserving
+                    // `rooms -> release_tasks` lock order) so `start_release_task` cannot observe
+                    // a stale handle after the room becomes empty, and so cancelled/superseded
+                    // timers never remove the room or a newer timer.
+                    let still_active = rooms
+                        .release_tasks
+                        .remove_if(&room_link, |_k, handle| {
+                            my_id.map_or(false, |id| handle.id() == id)
+                        })
+                        .is_some();
+                    if still_active && entry.get().user_len() == 0 && !entry.get().has_active_streams() {
+                        let (_, removed_room) = entry.remove_entry();
+                        Some(removed_room.host_id())
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(host_id) = removed_host_id {
                 if let Some(links) = rooms.hosts.get(&host_id) {
                     links.write().unwrap().retain(|r| r != &room_link);
                 }
             }
-            let my_id = tokio::task::try_id();
-            rooms.release_tasks.remove_if(&room_link, |_k, handle| {
-                my_id.map_or(false, |id| handle.id() == id)
-            });
         })
     }
 
@@ -519,26 +542,32 @@ impl Rooms {
             Some((sid, StreamSource::Browser)) => {
                 let removed = room.streams.remove(&sid).map(|(_, sess)| sess);
                 if let Some(ref stream) = removed {
-                    room.sync_event(
-                        user_id,
-                        ChatEvent::stream_ended(stream.stream_id.clone(), "host_left".to_string()),
-                    )
-                    .await?;
+                    if let Err(e) = room
+                        .sync_event(
+                            user_id,
+                            ChatEvent::stream_ended(stream.stream_id.clone(), "host_left".to_string()),
+                        )
+                        .await
+                    {
+                        eprintln!("stream_ended broadcast loss in room {}: {}", room_link, e);
+                    }
                 }
                 removed
             }
             _ => None,
         };
 
-        match self.start_release_task(room_link.to_string()).await {
-            Ok(_) | Err(RoomReleased) | Err(RoomNotEmpty) => Ok(()),
-            Err(e) => Err(e),
-        }?;
+        if let Err(e) = self.start_release_task(room_link.to_string()).await {
+            if !matches!(e, RoomReleased | RoomNotEmpty | RoomNotFound) {
+                eprintln!("start_release_task error after leave in room {}: {}", room_link, e);
+            }
+        }
 
         if host_id == user_id {
-            match self.find_next_host(room_link).await {
-                Err(RoomEmpty) | Ok(_) => {}
-                Err(e) => return Err(e),
+            if let Err(e) = self.find_next_host(room_link).await {
+                if !matches!(e, RoomEmpty | RoomNotFound) {
+                    eprintln!("find_next_host error after leave in room {}: {}", room_link, e);
+                }
             }
         }
 
@@ -1106,5 +1135,118 @@ mod media_lifecycle_tests {
             rooms.post_stream_ended_check("missing").await,
             Err(RoomError::RoomNotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn test_leave_room_and_change_host_with_dropped_peer_receiver() {
+        let rooms = Rooms::with_release_duration(Duration::from_millis(120));
+
+        // 1. Browser host leaves while peer 3's receiver is already dropped
+        let room1 = rooms.create_host_by(1, "DropPeerLeave".into()).await;
+        let link1 = room1.share_link();
+        let (tx1, _rx1) = mpsc::channel(16);
+        let (tx2, mut rx2) = mpsc::channel(16);
+        let (tx3, rx3) = mpsc::channel(16);
+        rooms.join_room(&link1, 1, tx1).await.unwrap();
+        rooms.join_room(&link1, 2, tx2).await.unwrap();
+        rooms.join_room(&link1, 3, tx3).await.unwrap();
+        while rx2.try_recv().is_ok() {}
+        drop(rx3);
+
+        let sid1 = StreamSession::stream_id_for(&link1, 1, StreamSource::Browser);
+        room1.streams().insert(
+            sid1.clone(),
+            StreamSession::new_browser(
+                sid1.clone(),
+                1,
+                TransportPreference::Auto { p2p_max_viewers: 3 },
+                TransportMode::P2p,
+            ),
+        );
+
+        let removed = rooms.leave_room(&link1, 1).await.unwrap();
+        assert_eq!(removed.as_ref().map(|s| s.stream_id.as_str()), Some(sid1.as_str()));
+        assert!(!room1.has_active_streams());
+        assert_ne!(room1.host_id(), 1);
+        assert!(room1.users().contains(&room1.host_id()));
+
+        let mut saw_ended = false;
+        let mut saw_transfer = false;
+        while let Ok(sig) = rx2.try_recv() {
+            match sig.payload() {
+                ChatPayload::Event(ChatEvent::StreamEnded(ev)) if ev.stream_id == sid1 => {
+                    saw_ended = true;
+                }
+                ChatPayload::Event(ChatEvent::Transfer(_)) => {
+                    saw_transfer = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_ended);
+        assert!(saw_transfer);
+
+        // 2. Host transfer while peer 3's receiver is already dropped
+        let room2 = rooms.create_host_by(10, "DropPeerTransfer".into()).await;
+        let link2 = room2.share_link();
+        let (t10, _r10) = mpsc::channel(16);
+        let (t20, mut r20) = mpsc::channel(16);
+        let (t30, r30) = mpsc::channel(16);
+        rooms.join_room(&link2, 10, t10).await.unwrap();
+        rooms.join_room(&link2, 20, t20).await.unwrap();
+        rooms.join_room(&link2, 30, t30).await.unwrap();
+        while r20.try_recv().is_ok() {}
+        drop(r30);
+
+        let sid2 = StreamSession::stream_id_for(&link2, 10, StreamSource::Obs);
+        room2.streams().insert(
+            sid2.clone(),
+            StreamSession::new_obs(sid2.clone(), 10, Some("/s/2".into())),
+        );
+
+        let transferred_stream = rooms.change_host(&link2, 20).await.unwrap();
+        assert_eq!(
+            transferred_stream.as_ref().map(|s| s.stream_id.as_str()),
+            Some(sid2.as_str())
+        );
+        assert_eq!(room2.host_id(), 20);
+        assert_eq!(room2.obs_token_version(), 2);
+        assert!(!room2.has_active_streams());
+
+        let mut saw_transfer_20 = false;
+        while let Ok(sig) = r20.try_recv() {
+            if let ChatPayload::Event(ChatEvent::Transfer(ev)) = sig.payload() {
+                if ev.host_id == 20 {
+                    saw_transfer_20 = true;
+                }
+            }
+        }
+        assert!(saw_transfer_20);
+    }
+
+    #[tokio::test]
+    async fn test_release_task_cleanup_when_kept_allows_subsequent_release() {
+        let rooms = Rooms::with_release_duration(Duration::from_millis(120));
+        let room = rooms.create_host_by(1, "KeepThenRelease".into()).await;
+        let link = room.share_link();
+
+        // Simulate OBS stream starting without cancelling initial timer so timer wakes up while active
+        let sid = StreamSession::stream_id_for(&link, 1, StreamSource::Obs);
+        room.streams()
+            .insert(sid.clone(), StreamSession::new_obs(sid.clone(), 1, Some("/s/obs".into())));
+
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert!(rooms.get_room_by_link(&link).is_ok());
+        // Timer must have atomically removed its own handle under the `rooms` lock
+        assert!(!rooms.release_tasks.contains_key(&link));
+
+        // Now stream ends -> post_stream_ended_check must schedule a fresh release task and release room
+        room.streams().remove(&sid);
+        rooms.post_stream_ended_check(&link).await.unwrap();
+        assert!(rooms.release_tasks.contains_key(&link));
+
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert!(rooms.get_room_by_link(&link).is_err());
+        assert!(!rooms.release_tasks.contains_key(&link));
     }
 }
