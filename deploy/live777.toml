@@ -9,18 +9,19 @@
 [http]
 # Strictly loopback-only: Strealome proxies/authenticates all WHIP, WHEP, SSE, and admin calls.
 listen = "127.0.0.1:7777"
-# Modern live777 expects an explicit origin list (boolean cors=true is deprecated).
-cors = ["*"]
+# live777 v0.10.2 expects a boolean here (Strealome serves same-origin proxy on loopback).
+cors = false
 
 [webrtc]
-# Single-port UDP + passive ICE-TCP mux mode: binds one UDP and one TCP listener
-# on port 3478 and dispatches sessions by ICE ufrag. Supporting passive ICE-TCP
-# improves reliability across China <-> US routes where UDP may be throttled.
-ice_addrs = ["udp://0.0.0.0:3478", "tcp://0.0.0.0:3478"]
-# Default to full ICE (ice_lite = false) so [[ice_servers]] STUN discovery works
-# on both direct-public-IP hosts and 1:1-NAT VPSes. Setting ice_lite = true is
-# safe only when a public IP is bound directly on the host network interface.
-ice_lite = false
+# UDP bind addresses advertised as WebRTC ICE host candidates (live777 v0.10.2 schema).
+# "auto" discovers the host's non-loopback interface IP with an ephemeral UDP port;
+# 0.0.0.0 is rejected as an ICE candidate address. For a 1:1-NAT VPS, set your public IP
+# explicitly (e.g. ["203.0.113.10:0"]) or override via LIVE777_WEBRTC_ICE_UDP_ADDRS.
+ice_udp_addrs = ["auto"]
+# Run server-side WHIP/WHEP sessions as ICE Lite (RFC 9725 default) so browser mDNS (*.local)
+# candidates do not break connectivity checks. Set ice_lite = false only if the server itself
+# sits behind NAT and requires srflx/relay candidates from [[ice_servers]].
+ice_lite = true
 
 # Explicit public STUN servers advertised to WHIP/WHEP clients via Link headers
 # (modern live777 defaults to LAN-only with no built-in STUN).

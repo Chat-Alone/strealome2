@@ -6,7 +6,7 @@ export async function isLiveionReachable(url: string, secret?: string): Promise<
   }
 
   try {
-    const resp = await fetch(`${baseUrl}/api/streams`, {
+    const resp = await fetch(`${baseUrl}/api/streams/`, {
       method: 'GET',
       headers,
       signal: AbortSignal.timeout(2_000),

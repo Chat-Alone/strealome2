@@ -1768,4 +1768,55 @@ mod tests {
         sse_handle2.abort();
         server_handle2.abort();
     }
+
+    #[test]
+    fn test_parse_sse_live777_v0102_publish_object_shape() {
+        let payload = r#"[
+            {
+                "id": "roomA__1__obs",
+                "createdAt": 1700000000,
+                "publish": {
+                    "leaveAt": 0,
+                    "sessions": [
+                        { "id": "pub-1", "createdAt": 1700000001, "leaveAt": 0, "state": "connected", "hasDataChannel": false }
+                    ]
+                },
+                "subscribe": { "leaveAt": 0, "sessions": [] },
+                "codecs": []
+            },
+            {
+                "id": "roomB__2__obs",
+                "createdAt": 1700000000,
+                "publish": {
+                    "leaveAt": 1700000010,
+                    "sessions": []
+                },
+                "subscribe": { "leaveAt": 0, "sessions": [] },
+                "codecs": []
+            },
+            {
+                "id": "roomC__3__obs",
+                "createdAt": 1700000000,
+                "publish": {
+                    "leaveAt": 1700000020,
+                    "sessions": [
+                        { "id": "pub-3", "createdAt": 1700000001, "leaveAt": 1700000020, "state": "closed", "hasDataChannel": false }
+                    ]
+                },
+                "subscribe": { "leaveAt": 0, "sessions": [] },
+                "codecs": []
+            }
+        ]"#;
+
+        let ids = sse::parse_sse_stream_ids(payload).expect("valid live777 v0.10.2 SSE array");
+        assert!(ids.contains("roomA__1__obs"), "active connected session should be kept");
+        assert!(
+            !ids.contains("roomB__2__obs"),
+            "live777 v0.10.2 stream with publish.sessions=[] must be treated as inactive"
+        );
+        assert!(
+            !ids.contains("roomC__3__obs"),
+            "live777 v0.10.2 stream whose publish sessions are all closed/failed must be treated as inactive"
+        );
+    }
 }

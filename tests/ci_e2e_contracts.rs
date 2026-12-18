@@ -401,11 +401,52 @@ fn has_toml_kv_containing(toml_no_comments: &str, key: &str, expected_substr: &s
     })
 }
 
+fn validate_live777_toml_v0102_schema(toml_raw: &str, label: &str) -> Result<(), String> {
+    let stripped = strip_toml_comments(toml_raw);
+    for line in stripped.lines() {
+        let trimmed = line.trim();
+        let Some((lhs, rhs)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+        if key == "cors" && val != "true" && val != "false" {
+            return Err(format!(
+                "{label}: live777 v0.10.2 requires boolean `cors` (true/false), got `{val}`"
+            ));
+        }
+        if key == "ice_addrs" {
+            return Err(format!(
+                "{label}: live777 v0.10.2 uses `[webrtc].ice_udp_addrs`, not `ice_addrs`"
+            ));
+        }
+    }
+    if !has_toml_kv_containing(&stripped, "ice_udp_addrs", "[") {
+        return Err(format!(
+            "{label} must define an uncommented `[webrtc].ice_udp_addrs = [...]`"
+        ));
+    }
+    Ok(())
+}
+
 fn validate_live777_ci_toml(toml_raw: &str) -> Result<(), String> {
+    validate_live777_toml_v0102_schema(toml_raw, "e2e/live777.ci.toml")?;
     let stripped = strip_toml_comments(toml_raw);
     if !has_toml_kv_containing(&stripped, "listen", r#""127.0.0.1:7777""#) {
         return Err(
             "e2e/live777.ci.toml must define an uncommented `listen = \"127.0.0.1:7777\"`".into(),
+        );
+    }
+    if !has_toml_kv_containing(&stripped, "ice_udp_addrs", r#""127.0.0.1:0""#) {
+        return Err(
+            "e2e/live777.ci.toml must define an uncommented `ice_udp_addrs = [\"127.0.0.1:0\"]` for loopback CI"
+                .into(),
+        );
+    }
+    if !has_toml_kv_containing(&stripped, "ice_lite", "true") {
+        return Err(
+            "e2e/live777.ci.toml must set `ice_lite = true` so Chromium mDNS candidates connect cleanly"
+                .into(),
         );
     }
     if !has_toml_kv_containing(&stripped, "tokens", r#""ci-liveion-secret""#) {
@@ -524,6 +565,21 @@ fn test_ci_workflow_replaces_legacy_and_wires_acr_and_e2e() {
 fn test_e2e_live777_config_and_dockerignore_hygiene() {
     let live777_ci = read_repo_file("e2e/live777.ci.toml");
     validate_live777_ci_toml(&live777_ci).unwrap_or_else(|e| panic!("{e}"));
+
+    let live777_deploy = read_repo_file("deploy/live777.toml");
+    validate_live777_toml_v0102_schema(&live777_deploy, "deploy/live777.toml")
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let ci_yml = read_repo_file(".github/workflows/ci.yml");
+    assert!(
+        ci_yml.contains("http://127.0.0.1:7777/api/streams/"),
+        ".github/workflows/ci.yml must health-check live777 at /api/streams/ (with trailing slash per live777 v0.10.2 api::path::streams(\"\"))"
+    );
+    let liveion_helper = read_repo_file("e2e/helpers/liveion.ts");
+    assert!(
+        liveion_helper.contains("/api/streams/"),
+        "e2e/helpers/liveion.ts must probe live777 at /api/streams/ (with trailing slash per live777 v0.10.2)"
+    );
 
     let dockerignore = read_repo_file(".dockerignore");
     let ignored_entries: HashSet<&str> = dockerignore

@@ -259,6 +259,18 @@ fn is_inactive_publish(publish: Option<&Value>) -> bool {
         Some(Value::Null) | Some(Value::Bool(false)) => true,
         Some(Value::Number(n)) => n.as_u64() == Some(0),
         Some(Value::Array(arr)) => arr.is_empty(),
+        Some(Value::Object(obj)) => match obj.get("sessions") {
+            Some(Value::Array(sessions)) => {
+                sessions.is_empty()
+                    || sessions.iter().all(|s| {
+                        matches!(
+                            s.get("state").and_then(|v| v.as_str()),
+                            Some("closed" | "failed")
+                        )
+                    })
+            }
+            _ => false,
+        },
         _ => false,
     }
 }

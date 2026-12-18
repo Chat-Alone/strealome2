@@ -83,7 +83,7 @@ jobs:
 
           for _ in $(seq 1 30); do
             if curl -fsS -H "Authorization: Bearer ci-liveion-secret" \
-              "http://127.0.0.1:7777/api/streams" >/dev/null 2>&1; then
+              "http://127.0.0.1:7777/api/streams/" >/dev/null 2>&1; then
               echo "live777 SFU is healthy"
               exit 0
             fi

@@ -1,12 +1,14 @@
-# live777 / liveion SFU configuration for CI and local E2E loopback tests.
+# live777 / liveion SFU configuration for CI and local E2E loopback tests (v0.10.2 schema).
 
 [http]
 listen = "127.0.0.1:7777"
-cors = ["*"]
+cors = false
 
 [webrtc]
-ice_addrs = ["udp://127.0.0.1:3478", "tcp://127.0.0.1:3478"]
-ice_lite = false
+# Same-machine browser loopback ICE candidate address (see binbat/live777 v0.10.2 conf/live777.toml).
+ice_udp_addrs = ["127.0.0.1:0"]
+# ICE Lite is required by RFC 9725 WHIP/WHEP so browser mDNS (*.local) candidates connect cleanly.
+ice_lite = true
 
 [auth]
 tokens = ["ci-liveion-secret"]
