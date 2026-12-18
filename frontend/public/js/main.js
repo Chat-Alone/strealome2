@@ -295,7 +295,10 @@ async function bootstrap() {
         await stopViewerTransports();
         clearWhipGraceTimer();
 
-        const startedAt = new Date().toISOString();
+        const startedAt =
+            state.activeStream?.stream_id === started.stream_id && state.activeStream?.started_at
+                ? state.activeStream.started_at
+                : new Date().toISOString();
         const encodingOpts = {
             codec: settings.codec,
             maxBitrateBps: settings.maxBitrateBps,
@@ -804,12 +807,16 @@ async function bootstrap() {
     ws.on('stream_started', async (data) => {
         if (!data?.stream_id) return;
         const myId = chat.getCurrentUserId();
+        const matchesSelf =
+            data.stream_id === state.activeStream?.stream_id ||
+            (myId !== null
+                ? data.publisher_id === myId
+                : state.isHost && state.hostId !== null && data.publisher_id === state.hostId);
 
         if (
-            state.isBrowserBroadcasting &&
+            (state.isBrowserBroadcasting || state.startingBrowserStream) &&
             data.source === 'browser' &&
-            (data.stream_id === state.activeStream?.stream_id ||
-                (myId !== null && data.publisher_id === myId))
+            matchesSelf
         ) {
             state.isLive = true;
             state.activeStream = data;

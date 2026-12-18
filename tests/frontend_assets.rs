@@ -695,12 +695,19 @@ fn test_p2p_player_broadcast_module_contracts() {
         "compressImageFile",
         "captureCoverBlob",
         "paste",
+        "_previewSessionGen",
+        "_isPreviewSessionValid",
+        "_releaseStalePreview",
     ] {
         assert!(
             panel_js.contains(required),
             "broadcast-panel.js must reference {required}"
         );
     }
+    assert!(
+        !panel_js.contains("this.prefs.source === 'camera' ? 'screen' : 'screen'"),
+        "broadcast-panel.js must not have a dead identical-branch ternary in liveSwitchSourceBtn"
+    );
 
     let main_js = std::fs::read_to_string("frontend/public/js/main.js")
         .expect("read frontend/public/js/main.js");
@@ -720,4 +727,17 @@ fn test_p2p_player_broadcast_module_contracts() {
             "main.js must handle {required}"
         );
     }
+
+    let ss_idx = main_js
+        .find("ws.on('stream_started'")
+        .expect("main.js must register ws.on('stream_started')");
+    let ss_end = main_js[ss_idx..]
+        .find("activateStageForStream")
+        .expect("stream_started must dispatch activateStageForStream for non-self streams");
+    let ss_guard_block = &main_js[ss_idx..ss_idx + ss_end];
+    assert!(
+        ss_guard_block.contains("state.isBrowserBroadcasting")
+            && ss_guard_block.contains("state.startingBrowserStream"),
+        "ws.on('stream_started') must guard on both isBrowserBroadcasting and startingBrowserStream"
+    );
 }

@@ -103,6 +103,9 @@ export class BroadcastPanel {
         this.starting = false;
         this.obsCredsLoaded = false;
         this.bitrateThrottleTimer = null;
+        this._previewSessionGen = 0;
+        this._videoPreviewSeq = 0;
+        this._micPreviewSeq = 0;
 
         this.prefs = this._loadPrefs();
         this.supportedCodecs = getSupportedVideoCodecs();
@@ -517,8 +520,11 @@ export class BroadcastPanel {
             this._savePrefs();
             if (this.prefs.micAudio) {
                 await this._startMicSafely();
-            } else if (!this.capture?.isBroadcasting) {
-                this.capture?.stopMicPreview();
+            } else {
+                this._micPreviewSeq += 1;
+                if (!this.capture?.isBroadcasting) {
+                    this.capture?.stopMicPreview();
+                }
             }
             this._syncLiveMix();
         });
@@ -600,7 +606,10 @@ export class BroadcastPanel {
         // Host live bar controls
         listen(this.liveSwitchSourceBtn, 'click', async () => {
             if (!this.isLive || this.liveSource !== 'browser') return;
-            const targetSource = this.prefs.source === 'camera' ? 'screen' : 'screen';
+            // `#hostLiveBar` "无缝切换画面" intentionally re-picks a screen/window (`getDisplayMedia`)
+            // so hosts never accidentally expose their webcam when switching windows (switching to
+            // camera happens explicitly inside the live settings modal).
+            const targetSource = 'screen';
             await this._switchLiveSource(targetSource);
         });
         listen(this.liveMicMuteBtn, 'click', () => {
@@ -723,16 +732,49 @@ export class BroadcastPanel {
         }
     }
 
+    _isPreviewSessionValid(sessionGen) {
+        return Boolean(
+            this.isOpen() &&
+            this.activeTab === 'browser' &&
+            sessionGen === this._previewSessionGen
+        );
+    }
+
+    async _releaseStalePreview({ sessionGen, stopVideo = false, stopMic = false, acquiredStream = null } = {}) {
+        if (this.capture?.isBroadcasting) return;
+        if (!this._isPreviewSessionValid(sessionGen)) {
+            await this.capture?.stopPreviewOnly();
+            this._setPreviewStream(null);
+            return;
+        }
+        if (stopVideo && (!acquiredStream || this.capture?.getPreviewVideoStream() === acquiredStream)) {
+            this.capture?.stopPreviewVideo();
+            this._setPreviewStream(null);
+        }
+        if (stopMic && (!acquiredStream || this.capture?.micStream === acquiredStream)) {
+            this.capture?.stopMicPreview();
+        }
+    }
+
     async _startMicSafely() {
-        if (!this.capture || !this.prefs.micAudio) return;
+        if (!this.capture || !this.prefs.micAudio || this.capture.isBroadcasting) return;
+        const sessionGen = this._previewSessionGen;
+        const micSeq = ++this._micPreviewSeq;
         try {
-            await this.capture.startMicPreview({
+            const stream = await this.capture.startMicPreview({
                 deviceId: this.prefs.micDeviceId,
                 audioMode: this.prefs.audioMode,
                 gain: this.prefs.micGain / 100,
                 localMonitor: this.localMonitor,
             });
+            if (!this._isPreviewSessionValid(sessionGen) || micSeq !== this._micPreviewSeq || !this.prefs.micAudio) {
+                await this._releaseStalePreview({ sessionGen, stopMic: true, acquiredStream: stream });
+                return;
+            }
             await this._refreshDeviceLists();
+            if (!this._isPreviewSessionValid(sessionGen) || micSeq !== this._micPreviewSeq || !this.prefs.micAudio) {
+                await this._releaseStalePreview({ sessionGen, stopMic: true, acquiredStream: stream });
+            }
         } catch (err) {
             console.warn('[broadcast-panel] mic preview unavailable:', err);
         }
@@ -754,6 +796,7 @@ export class BroadcastPanel {
         if (source === 'camera') {
             await this._refreshCameraPreviewOrSwitch();
         } else {
+            this._videoPreviewSeq += 1;
             this.capture?.stopPreviewVideo();
             this._setPreviewStream(null);
         }
@@ -764,12 +807,18 @@ export class BroadcastPanel {
             await this._switchLiveSource('screen');
             return;
         }
+        const sessionGen = this._previewSessionGen;
+        const videoSeq = ++this._videoPreviewSeq;
         try {
             const stream = await this.capture.startScreenPreview({
                 resolution: this.prefs.res,
                 fps: this.prefs.fps,
                 systemAudio: this.prefs.sysAudio,
             });
+            if (!this._isPreviewSessionValid(sessionGen) || videoSeq !== this._videoPreviewSeq || this.prefs.source !== 'screen') {
+                await this._releaseStalePreview({ sessionGen, stopVideo: true, acquiredStream: stream });
+                return;
+            }
             this._setPreviewStream(stream);
         } catch (err) {
             if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
@@ -783,17 +832,28 @@ export class BroadcastPanel {
             await this._switchLiveSource('camera');
             return;
         }
+        const sessionGen = this._previewSessionGen;
+        const videoSeq = ++this._videoPreviewSeq;
         try {
             const stream = await this.capture.startCameraPreview({
                 deviceId: this.prefs.cameraDeviceId,
                 resolution: this.prefs.res,
                 fps: this.prefs.fps,
             });
+            if (!this._isPreviewSessionValid(sessionGen) || videoSeq !== this._videoPreviewSeq || this.prefs.source !== 'camera') {
+                await this._releaseStalePreview({ sessionGen, stopVideo: true, acquiredStream: stream });
+                return;
+            }
             this._setPreviewStream(stream);
             await this._refreshDeviceLists();
+            if (!this._isPreviewSessionValid(sessionGen) || videoSeq !== this._videoPreviewSeq || this.prefs.source !== 'camera') {
+                await this._releaseStalePreview({ sessionGen, stopVideo: true, acquiredStream: stream });
+            }
         } catch (err) {
-            this._setPreviewStream(null);
-            showWarningToast(`无法打开摄像头预览: ${err?.message || err}`);
+            if (this._isPreviewSessionValid(sessionGen) && videoSeq === this._videoPreviewSeq) {
+                this._setPreviewStream(null);
+                showWarningToast(`无法打开摄像头预览: ${err?.message || err}`);
+            }
         }
     }
 
@@ -1057,14 +1117,20 @@ export class BroadcastPanel {
         this._syncFooterButtons();
 
         if (!isBrowser) {
-            if (changed && !this.capture?.isBroadcasting) {
-                this.capture?.stopPreviewOnly();
-                this._setPreviewStream(null);
+            if (changed) {
+                this._previewSessionGen += 1;
+                this._videoPreviewSeq += 1;
+                this._micPreviewSeq += 1;
+                if (!this.capture?.isBroadcasting) {
+                    this.capture?.stopPreviewOnly();
+                    this._setPreviewStream(null);
+                }
             }
             if (this.isOpen()) {
                 this._loadObsCredentials();
             }
         } else if (resumePreview && changed && this.isOpen() && !this.capture?.isBroadcasting) {
+            this._previewSessionGen += 1;
             this._attachVuCallback();
             if (this.prefs.source === 'camera') {
                 this._refreshCameraPreviewOrSwitch();
@@ -1096,6 +1162,8 @@ export class BroadcastPanel {
     async open(initialTab = 'browser') {
         if (!this.broadcastModal || !this.isHost) return;
 
+        const sessionGen = ++this._previewSessionGen;
+
         // Default ear-monitor off every time modal opens unless actively broadcasting with it on.
         if (!this.capture?.isBroadcasting) {
             this.localMonitor = false;
@@ -1123,16 +1191,23 @@ export class BroadcastPanel {
         }
 
         await this._refreshDeviceLists();
-        if (this.activeTab !== 'browser') {
+        if (!this._isPreviewSessionValid(sessionGen)) {
+            if (!this.capture?.isBroadcasting) {
+                await this.capture?.stopPreviewOnly();
+            }
             return;
         }
+
         if (this.prefs.source === 'camera') {
             await this._refreshCameraPreviewOrSwitch();
+            if (!this._isPreviewSessionValid(sessionGen)) {
+                return;
+            }
         } else {
             this._setPreviewStream(this.capture?.getPreviewVideoStream() || null);
         }
 
-        if (this.prefs.micAudio) {
+        if (this.prefs.micAudio && this._isPreviewSessionValid(sessionGen)) {
             await this._startMicSafely();
         }
     }
@@ -1141,6 +1216,10 @@ export class BroadcastPanel {
      * Close the Broadcast Console modal and automatically release preview-only media tracks.
      */
     async close() {
+        this._previewSessionGen += 1;
+        this._videoPreviewSeq += 1;
+        this._micPreviewSeq += 1;
+
         if (this.broadcastModal && !this.broadcastModal.classList.contains('hidden')) {
             this.broadcastModal.classList.add('hidden');
             this.broadcastModalPanel?.classList.remove('modal-animate-in');
