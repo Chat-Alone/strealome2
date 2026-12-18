@@ -477,10 +477,58 @@ fn test_capture_and_whip_whep_module_contracts() {
         "setCodecPreferences",
         "setParameters",
         "degradationPreference",
+        "9 RTP/AVP 0",
     ] {
         assert!(
             whip_whep_js.contains(required),
             "whip-whep.js must reference {required}"
         );
     }
+
+    let frag_idx = whip_whep_js
+        .find("function formatTrickleIceSdpFrags")
+        .expect("formatTrickleIceSdpFrags must exist");
+    let frag_fn = &whip_whep_js[frag_idx..];
+    let m_line_pos = frag_fn
+        .find("9 RTP/AVP 0")
+        .expect("formatTrickleIceSdpFrags must emit m=<media> 9 RTP/AVP 0");
+    let mid_pos = frag_fn
+        .find("a=mid:")
+        .expect("formatTrickleIceSdpFrags must emit a=mid:");
+    assert!(
+        m_line_pos < mid_pos,
+        "formatTrickleIceSdpFrags must emit m= pseudo-media-description before a=mid:"
+    );
+
+    let sender_fn_idx = whip_whep_js
+        .find("export async function applyVideoSenderParameters")
+        .expect("applyVideoSenderParameters must exist");
+    let sender_fn = &whip_whep_js[sender_fn_idx..];
+    let catch_pos = sender_fn
+        .find("} catch")
+        .expect("applyVideoSenderParameters must have catch fallback");
+    let after_catch = &sender_fn[catch_pos..];
+    assert!(
+        after_catch.contains("buildSenderParams") || after_catch.contains("getParameters"),
+        "applyVideoSenderParameters fallback must re-fetch fresh sender parameters instead of reusing stale params"
+    );
+
+    let cam_fn_idx = capture_js
+        .find("async startCameraPreview(")
+        .expect("startCameraPreview must exist");
+    let cam_fn = &capture_js[cam_fn_idx..];
+    let stop_pos = cam_fn
+        .find("this.stopPreviewVideo()")
+        .expect("startCameraPreview must release existing camera preview");
+    let gum_pos = cam_fn
+        .find("getUserMediaWithDeviceFallback")
+        .expect("startCameraPreview must acquire camera via getUserMediaWithDeviceFallback");
+    assert!(
+        stop_pos < gum_pos,
+        "startCameraPreview must release active camera preview before re-acquiring"
+    );
+    assert!(
+        capture_js.contains("NotReadableError"),
+        "capture.js must handle NotReadableError on single-handle camera drivers"
+    );
 }

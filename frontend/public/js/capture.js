@@ -441,6 +441,10 @@ export class MediaCaptureManager {
      */
     async startCameraPreview({ deviceId = '', resolution = '1080p', fps = 30 } = {}) {
         const videoConstraints = buildVideoConstraints('camera', { deviceId, resolution, fps });
+        // Release active camera before re-opening so single-handle V4L2/webcam drivers do not throw NotReadableError.
+        if (this.previewVideoSource === 'camera') {
+            this.stopPreviewVideo();
+        }
         const stream = await getUserMediaWithDeviceFallback({ video: videoConstraints, audio: false }, 'video');
 
         this.stopPreviewVideo();
@@ -855,7 +859,20 @@ export class MediaCaptureManager {
                 resolution,
                 fps,
             });
-            newStream = await getUserMediaWithDeviceFallback({ video: videoConstraints, audio: false }, 'video');
+            try {
+                newStream = await getUserMediaWithDeviceFallback({ video: videoConstraints, audio: false }, 'video');
+            } catch (err) {
+                if (
+                    this.previewVideoSource === 'camera' &&
+                    (err?.name === 'NotReadableError' || err?.name === 'AbortError')
+                ) {
+                    // Single-handle drivers require releasing the active camera handle before re-opening.
+                    this.stopPreviewVideo();
+                    newStream = await getUserMediaWithDeviceFallback({ video: videoConstraints, audio: false }, 'video');
+                } else {
+                    throw err;
+                }
+            }
         } else {
             newStream = await openScreenDisplayStream({ resolution, fps, systemAudio: systemEnabled });
         }

@@ -94,18 +94,7 @@ export function applyCodecPreference(transceiver, codec) {
     }
 }
 
-/**
- * Apply maxBitrate and degradationPreference (`motion` -> `maintain-framerate`, `detail` -> `maintain-resolution`,
- * `balanced` -> `balanced`) to a video RTCRtpSender.
- * @param {RTCRtpSender} sender
- * @param {{ maxBitrateBps?: number, degradationPreference?: string }} [opts]
- * @returns {Promise<void>}
- */
-export async function applyVideoSenderParameters(sender, { maxBitrateBps, degradationPreference } = {}) {
-    if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
-        return;
-    }
-
+function buildSenderParams(sender, { maxBitrateBps, degradationPreference } = {}) {
     const params = sender.getParameters();
     if (!Array.isArray(params.encodings) || params.encodings.length === 0) {
         params.encodings = [{}];
@@ -124,16 +113,38 @@ export async function applyVideoSenderParameters(sender, { maxBitrateBps, degrad
         params.degradationPreference = mappedDegPref;
     }
 
+    return { params, mappedDegPref };
+}
+
+/**
+ * Apply maxBitrate and degradationPreference (`motion` -> `maintain-framerate`, `detail` -> `maintain-resolution`,
+ * `balanced` -> `balanced`) to a video RTCRtpSender.
+ * @param {RTCRtpSender} sender
+ * @param {{ maxBitrateBps?: number, degradationPreference?: string }} [opts]
+ * @returns {Promise<void>}
+ */
+export async function applyVideoSenderParameters(sender, { maxBitrateBps, degradationPreference } = {}) {
+    if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+        return;
+    }
+
+    const { params, mappedDegPref } = buildSenderParams(sender, {
+        maxBitrateBps,
+        degradationPreference,
+    });
+
     try {
         await sender.setParameters(params);
     } catch (err) {
-        if (mappedDegPref && 'degradationPreference' in params) {
-            // Some browsers reject degradationPreference while still honoring encodings.maxBitrate.
-            delete params.degradationPreference;
-            await sender.setParameters(params);
-        } else {
+        if (!mappedDegPref) {
             throw err;
         }
+        // Re-fetch fresh parameters (new transactionId) without degradationPreference so maxBitrate still applies.
+        const { params: retryParams } = buildSenderParams(sender, {
+            maxBitrateBps,
+            degradationPreference: null,
+        });
+        await sender.setParameters(retryParams);
     }
 }
 
@@ -330,7 +341,9 @@ function parseSdpIceCredentials(sdp) {
         if (!line) continue;
 
         if (line.startsWith('m=')) {
+            const mediaType = line.slice(2).trim().split(/\s+/)[0] || 'video';
             currentMedia = {
+                mediaType,
                 mid: null,
                 ufrag: sessionCreds.ufrag,
                 pwd: sessionCreds.pwd,
@@ -377,30 +390,34 @@ function formatTrickleIceSdpFrags(localSdp, candidates) {
         const pwd = section?.pwd || sessionCreds.pwd;
         if (!ufrag || !pwd) continue;
 
+        const mediaType = section?.mediaType || 'video';
         const mid = cand.sdpMid ?? section?.mid ?? null;
         const candLine = cand.candidate.startsWith('a=') ? cand.candidate : `a=${cand.candidate}`;
         const credKey = `${ufrag}\0${pwd}`;
 
         let group = groups.get(credKey);
         if (!group) {
-            group = { ufrag, pwd, byMid: new Map() };
+            group = { ufrag, pwd, bySection: new Map() };
             groups.set(credKey, group);
         }
         const midKey = mid !== null && mid !== undefined && mid !== '' ? String(mid) : '';
-        if (!group.byMid.has(midKey)) {
-            group.byMid.set(midKey, []);
+        const sectionKey = `${mediaType}\0${midKey}`;
+        if (!group.bySection.has(sectionKey)) {
+            group.bySection.set(sectionKey, { mediaType, mid: midKey, candidates: [] });
         }
-        group.byMid.get(midKey).push(candLine);
+        group.bySection.get(sectionKey).candidates.push(candLine);
     }
 
     const payloads = [];
     for (const group of groups.values()) {
         const lines = [`a=ice-ufrag:${group.ufrag}`, `a=ice-pwd:${group.pwd}`];
-        for (const [midKey, candLines] of group.byMid.entries()) {
-            if (midKey) {
-                lines.push(`a=mid:${midKey}`);
+        for (const sec of group.bySection.values()) {
+            // RFC 8840 §9.2 & RFC 9725 §4.2 require each pseudo-media-description to begin with `m=`.
+            lines.push(`m=${sec.mediaType} 9 RTP/AVP 0`);
+            if (sec.mid) {
+                lines.push(`a=mid:${sec.mid}`);
             }
-            for (const candLine of candLines) {
+            for (const candLine of sec.candidates) {
                 lines.push(candLine);
             }
         }
