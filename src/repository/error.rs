@@ -8,4 +8,6 @@ pub enum Error {
     SqliteError(#[from] rusqlite::Error),
     #[error("Invalid Config: {0}")]
     InvalidConfig(String),
+    #[error("IO Error: {0}")]
+    IoError(#[from] std::io::Error),
 }

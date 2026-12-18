@@ -1,20 +1,15 @@
-use std::sync::{ Arc, LazyLock };
-use std::time::Duration;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use tokio::{sync::Mutex, time };
+use tokio::sync::Mutex;
 use rusqlite::{Connection, Result as SqliteResult, Error as SqliteError, Row, params};
 
-use crate::REPO_CFG;
 use crate::model::user::UserModel;
 
 use super::{RepoConfig, Repository, Error};
 use super::crud::CRUD;
 use super::user::UserRepo;
-
-pub static SQLITE_REPO: LazyLock<SqliteRepo> =
-    LazyLock::new(|| SqliteRepo::init(&REPO_CFG).expect("Failed to init") );
 
 #[derive(Debug)]
 pub struct SqliteRepo {
@@ -23,10 +18,6 @@ pub struct SqliteRepo {
 
 #[async_trait]
 impl Repository for SqliteRepo {
-    async fn conn() -> Self {
-        SQLITE_REPO.clone().await
-    }
-
     async fn clone(&self) -> Self {
         Self {
             conn: self.conn.clone()
@@ -42,8 +33,15 @@ impl SqliteRepo {
         }
     }
 
-    fn init(cfg: &RepoConfig) -> Result<Self, Error> {
+    /// Open a SQLite repository at `cfg.url`, creating any missing parent directory.
+    pub fn open(cfg: &RepoConfig) -> Result<Self, Error> {
         if let RepoConfig { url: Some(url), .. } = cfg {
+            if let Some(parent) = std::path::Path::new(url)
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent)?;
+            }
             let conn = Connection::open(url)?;
             let ret = Self::new(conn);
 
@@ -165,5 +163,39 @@ impl UserRepo for SqliteRepo {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sqlite_open_creates_missing_parent_dir() {
+        let dir = std::env::temp_dir().join(format!("strealome_test_{}", uuid::Uuid::new_v4()));
+        let db_file = dir.join("nested").join("test.db");
+        let cfg = RepoConfig {
+            url: Some(db_file.to_string_lossy().into_owned()),
+            username: None, password: None, database: None, schema: None,
+        };
+        let repo = SqliteRepo::open(&cfg);
+        assert!(repo.is_ok());
+        assert!(db_file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_sqlite_open_in_memory_and_invalid_config() {
+        let mem_cfg = RepoConfig {
+            url: Some(":memory:".to_string()),
+            username: None, password: None, database: None, schema: None,
+        };
+        assert!(SqliteRepo::open(&mem_cfg).is_ok());
+
+        let missing_url_cfg = RepoConfig {
+            url: None,
+            username: None, password: None, database: None, schema: None,
+        };
+        assert!(matches!(SqliteRepo::open(&missing_url_cfg), Err(Error::InvalidConfig(_))));
     }
 }
