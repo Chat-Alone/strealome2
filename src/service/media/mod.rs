@@ -13,7 +13,7 @@ pub use types::*;
 mod tests {
     use super::*;
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -24,7 +24,7 @@ mod tests {
     use axum::routing::{get, patch, post};
     use axum::Router;
     use tokio::net::TcpListener;
-    use tokio::sync::mpsc;
+    use tokio::sync::{Notify, mpsc};
 
     use crate::config::AppConfig;
     use crate::model::chat::{Event as ChatEvent, Payload as ChatPayload, Signal as ChatSignal};
@@ -34,6 +34,9 @@ mod tests {
     struct MockLiveion {
         expected_secret: Option<String>,
         seq: Arc<AtomicUsize>,
+        fail_next_whip: Arc<AtomicBool>,
+        whip_entered: Option<Arc<Notify>>,
+        whip_release: Option<Arc<Notify>>,
         whip_calls: Arc<Mutex<Vec<(String, Option<String>, String)>>>,
         whep_calls: Arc<Mutex<Vec<(String, Option<String>, String)>>>,
         patch_calls: Arc<Mutex<Vec<(String, Option<String>, Option<String>, String)>>>,
@@ -68,6 +71,20 @@ mod tests {
     ) -> impl IntoResponse {
         if !mock.check_auth(&headers) {
             return (StatusCode::UNAUTHORIZED, HeaderMap::new(), Bytes::new()).into_response();
+        }
+        if let Some(entered) = &mock.whip_entered {
+            entered.notify_one();
+        }
+        if let Some(release) = &mock.whip_release {
+            release.notified().await;
+        }
+        if mock.fail_next_whip.swap(false, Ordering::SeqCst) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                HeaderMap::new(),
+                Bytes::from_static(b"mock whip error"),
+            )
+                .into_response();
         }
         let auth = headers
             .get(header::AUTHORIZATION)
@@ -1167,6 +1184,277 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         media.reconcile_sse_snapshot(&HashSet::new()).await;
         assert!(!room.has_active_streams());
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_hysteresis_not_scheduled_before_whip_ingest_exists() {
+        let mock = MockLiveion::with_secret(None);
+        let (base_url, server_handle) = spawn_mock_liveion(mock).await;
+        let cfg = test_config(base_url, None);
+        let rooms = Rooms::with_release_duration(Duration::from_secs(5));
+        let media = MediaService::with_timings(
+            cfg,
+            rooms.clone(),
+            Duration::from_secs(1),
+            Duration::from_millis(120),
+            Duration::from_secs(3),
+        );
+
+        let room = rooms.create_host_by(1, "PreWhipHysteresis".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(64);
+        let (tx2, mut rx2) = mpsc::channel(64);
+        let (tx3, _rx3) = mpsc::channel(64);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+        rooms.join_room(&link, 3, tx3).await.unwrap();
+        let _ = drain_events(&mut rx2);
+
+        // 1. Pre-declare in SFU mode (2 viewers > p2p_max_viewers=1), liveion_resource == None
+        let (sid, mode) = media
+            .start_browser_stream(&link, 1, TransportPreference::Auto { p2p_max_viewers: 1 })
+            .await
+            .unwrap();
+        assert_eq!(mode, TransportMode::Sfu);
+        assert!(room.streams().get(&sid).unwrap().liveion_resource.is_none());
+        assert!(drain_events(&mut rx2).is_empty());
+
+        // 2. Viewer 3 leaves BEFORE proxy_whip creates liveion ingest -> must NOT flip to P2p
+        rooms.leave_room(&link, 3).await.unwrap();
+        media.on_viewer_left(&link, 3).await;
+        let _ = drain_events(&mut rx2);
+
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert_eq!(
+            room.streams().get(&sid).unwrap().transport_mode,
+            TransportMode::Sfu
+        );
+        assert!(drain_events(&mut rx2).is_empty());
+
+        // 3. proxy_whip arrives -> emits StreamStarted(Sfu), NOT StreamModeChanged
+        media
+            .proxy_whip(
+                &link,
+                1,
+                StreamSource::Browser,
+                None,
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap();
+        let start_evs = drain_events(&mut rx2);
+        assert!(start_evs.iter().any(|e| matches!(
+            e,
+            ChatEvent::StreamStarted(s) if s.stream_id == sid && s.transport_mode == TransportMode::Sfu
+        )));
+        assert!(!start_evs
+            .iter()
+            .any(|e| matches!(e, ChatEvent::StreamModeChanged(_))));
+
+        // 4. Since viewer_count (1) <= 1 and ingest now exists, post-WHIP hysteresis recovers to P2p
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert_eq!(
+            room.streams().get(&sid).unwrap().transport_mode,
+            TransportMode::P2p
+        );
+        assert!(drain_events(&mut rx2).iter().any(|e| matches!(
+            e,
+            ChatEvent::StreamModeChanged(m) if m.stream_id == sid && m.transport_mode == TransportMode::P2p && m.reason == "viewer_recovered"
+        )));
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_mid_cutover_viewer_departure_schedules_hysteresis_once_whip_completes() {
+        let whip_entered = Arc::new(Notify::new());
+        let whip_release = Arc::new(Notify::new());
+        let mut mock = MockLiveion::with_secret(None);
+        mock.whip_entered = Some(whip_entered.clone());
+        mock.whip_release = Some(whip_release.clone());
+        let (base_url, server_handle) = spawn_mock_liveion(mock).await;
+        let cfg = test_config(base_url, None);
+        let rooms = Rooms::with_release_duration(Duration::from_secs(5));
+        let media = MediaService::with_timings(
+            cfg,
+            rooms.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(120),
+            Duration::from_secs(3),
+        );
+
+        let room = rooms.create_host_by(1, "MidCutoverLeave".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(64);
+        let (tx2, mut rx2) = mpsc::channel(64);
+        let (tx3, _rx3) = mpsc::channel(64);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+
+        let (sid, mode) = media
+            .start_browser_stream(&link, 1, TransportPreference::Auto { p2p_max_viewers: 1 })
+            .await
+            .unwrap();
+        assert_eq!(mode, TransportMode::P2p);
+
+        rooms.join_room(&link, 3, tx3).await.unwrap();
+        media.on_viewer_joined(&link, 3).await;
+        assert!(room.streams().get(&sid).unwrap().switching_to_sfu);
+        let _ = drain_events(&mut rx2);
+
+        // Start proxy_whip in background; wait until mock liveion receives it while still in P2p
+        let media_bg = media.clone();
+        let link_bg = link.clone();
+        let whip_task = tokio::spawn(async move {
+            media_bg
+                .proxy_whip(
+                    &link_bg,
+                    1,
+                    StreamSource::Browser,
+                    None,
+                    Bytes::from_static(b"v=0"),
+                    "application/sdp",
+                )
+                .await
+        });
+        whip_entered.notified().await;
+
+        // Viewer 3 leaves while WHIP cutover POST is in flight (`transport_mode == P2p`)
+        rooms.leave_room(&link, 3).await.unwrap();
+        media.on_viewer_left(&link, 3).await;
+
+        // Unblock mock WHIP -> completes transition to Sfu, then auto-schedules hysteresis
+        whip_release.notify_one();
+        whip_task.await.unwrap().unwrap();
+
+        assert_eq!(
+            room.streams().get(&sid).unwrap().transport_mode,
+            TransportMode::Sfu
+        );
+        assert!(drain_events(&mut rx2).iter().any(|e| matches!(
+            e,
+            ChatEvent::StreamModeChanged(m) if m.stream_id == sid && m.transport_mode == TransportMode::Sfu
+        )));
+
+        // Without any further viewer join/leave, hysteresis fires and recovers to P2p
+        tokio::time::sleep(Duration::from_millis(180)).await;
+        assert_eq!(
+            room.streams().get(&sid).unwrap().transport_mode,
+            TransportMode::P2p
+        );
+        assert!(drain_events(&mut rx2).iter().any(|e| matches!(
+            e,
+            ChatEvent::StreamModeChanged(m) if m.stream_id == sid && m.transport_mode == TransportMode::P2p && m.reason == "viewer_recovered"
+        )));
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_failed_obs_proxy_whip_after_replacing_stream_runs_post_stream_ended_check() {
+        let mock = MockLiveion::with_secret(Some("obs-sec"));
+        let (base_url, server_handle) = spawn_mock_liveion(mock.clone()).await;
+        let cfg = test_config(base_url, Some("obs-sec"));
+        let rooms = Rooms::with_release_duration(Duration::from_millis(100));
+        let media = MediaService::new(cfg, rooms.clone());
+
+        // Case A: Host offline with viewer watching when replacement OBS WHIP fails -> deferred host transfer
+        let room = rooms.create_host_by(1, "ObsReplaceFail".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(32);
+        let (tx2, mut rx2) = mpsc::channel(32);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+
+        let ver = room.obs_token_version();
+        media
+            .proxy_whip(
+                &link,
+                1,
+                StreamSource::Obs,
+                Some(ver),
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap();
+        let obs_sid = StreamSession::stream_id_for(&link, 1, StreamSource::Obs);
+
+        rooms.leave_room(&link, 1).await.unwrap();
+        assert_eq!(room.host_id(), 1);
+        let _ = drain_events(&mut rx2);
+
+        mock.fail_next_whip.store(true, Ordering::SeqCst);
+        let err = media
+            .proxy_whip(
+                &link,
+                1,
+                StreamSource::Obs,
+                Some(ver),
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            MediaError::UpstreamStatus(reqwest::StatusCode::INTERNAL_SERVER_ERROR, _)
+        ));
+        assert!(!room.has_active_streams());
+        assert_eq!(room.host_id(), 2);
+        assert!(room.obs_token_version() > ver);
+
+        let evs2 = drain_events(&mut rx2);
+        assert!(evs2.iter().any(|e| matches!(
+            e,
+            ChatEvent::StreamEnded(se) if se.stream_id == obs_sid && se.reason == "replaced"
+        )));
+        assert!(evs2.iter().any(|e| matches!(
+            e,
+            ChatEvent::Transfer(t) if t.host_id == 2
+        )));
+
+        // Case B: Empty room when replacement OBS WHIP fails -> schedules room release
+        let solo_room = rooms.create_host_by(10, "SoloObsReplaceFail".into()).await;
+        let solo_link = solo_room.share_link();
+        let (tx10, _rx10) = mpsc::channel(16);
+        rooms.join_room(&solo_link, 10, tx10).await.unwrap();
+        let solo_ver = solo_room.obs_token_version();
+        media
+            .proxy_whip(
+                &solo_link,
+                10,
+                StreamSource::Obs,
+                Some(solo_ver),
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap();
+        rooms.leave_room(&solo_link, 10).await.unwrap();
+
+        mock.fail_next_whip.store(true, Ordering::SeqCst);
+        let err_solo = media
+            .proxy_whip(
+                &solo_link,
+                10,
+                StreamSource::Obs,
+                Some(solo_ver),
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err_solo,
+            MediaError::UpstreamStatus(reqwest::StatusCode::INTERNAL_SERVER_ERROR, _)
+        ));
+
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(rooms.get_room_by_link(&solo_link).is_err());
 
         server_handle.abort();
     }

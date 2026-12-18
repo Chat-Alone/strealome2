@@ -259,8 +259,8 @@ impl MediaService {
                         session.switching_to_sfu = false;
                         PrefAction::SwitchToP2pImmediate
                     }
-                    TransportPreference::Auto { p2p_max_viewers } => {
-                        if viewer_count <= p2p_max_viewers as usize && !has_failed_online {
+                    TransportPreference::Auto { .. } => {
+                        if Self::is_p2p_recovery_eligible(&users, &session) {
                             PrefAction::ScheduleHysteresis
                         } else {
                             PrefAction::CancelHysteresis(TransportMode::Sfu)
@@ -428,14 +428,9 @@ impl MediaService {
                 .await;
             }
             TransportMode::Sfu => {
-                if let TransportPreference::Auto { p2p_max_viewers } = session.preference {
-                    let users = room.users();
-                    let viewer_count = Self::count_viewers(&users, session.publisher_id);
-                    if viewer_count <= p2p_max_viewers as usize
-                        && !Self::has_failed_viewer_online(&users, &session)
-                    {
-                        self.schedule_p2p_hysteresis(room_link, &session.stream_id);
-                    }
+                let users = room.users();
+                if Self::is_p2p_recovery_eligible(&users, &session) {
+                    self.schedule_p2p_hysteresis(room_link, &session.stream_id);
                 }
             }
         }
@@ -502,15 +497,18 @@ impl MediaService {
 
         // Clean up conflicting streams or stale WHIP resources prior to upstream POST.
         let mut declared_browser_started_at: Option<DateTime<Utc>> = None;
+        let mut replaced_any = false;
         match source {
             StreamSource::Obs => {
                 for old in Self::drain_room_streams(&room) {
+                    replaced_any = true;
                     self.teardown_session(room_link, old, "replaced").await;
                 }
             }
             StreamSource::Browser => {
                 let conflicting = Self::drain_other_streams(&room, &target_stream_id);
                 for old in conflicting {
+                    replaced_any = true;
                     self.teardown_session(room_link, old, "replaced").await;
                 }
                 let stale_resource = {
@@ -518,6 +516,10 @@ impl MediaService {
                     if let Some(ref mut sess) = entry {
                         declared_browser_started_at = Some(sess.started_at);
                         if sess.preference == TransportPreference::P2pOnly {
+                            drop(entry);
+                            if replaced_any {
+                                self.run_post_ended_check_best_effort(room_link).await;
+                            }
                             return Err(MediaError::BadRequest(
                                 "Stream preference is set to P2P-only".into(),
                             ));
@@ -534,13 +536,27 @@ impl MediaService {
             }
         }
 
-        let upstream = self
+        let upstream = match self
             .client
             .post_whip(&target_stream_id, sdp, content_type)
-            .await?;
-        let upstream_location = upstream
-            .location
-            .ok_or_else(|| MediaError::Upstream("liveion WHIP response missing Location".into()))?;
+            .await
+        {
+            Ok(resp) => resp,
+            Err(err) => {
+                if replaced_any {
+                    self.run_post_ended_check_best_effort(room_link).await;
+                }
+                return Err(err);
+            }
+        };
+        let Some(upstream_location) = upstream.location else {
+            if replaced_any {
+                self.run_post_ended_check_best_effort(room_link).await;
+            }
+            return Err(MediaError::Upstream(
+                "liveion WHIP response missing Location".into(),
+            ));
+        };
 
         // Re-validate room/host/token after `.await` so revoked or stopped callers cannot create zombie streams.
         let room_still_valid = match self.rooms.get_room_by_link(room_link) {
@@ -564,6 +580,9 @@ impl MediaService {
         };
         if !room_still_valid {
             let _ = self.client.delete_session(&upstream_location).await;
+            if replaced_any {
+                self.run_post_ended_check_best_effort(room_link).await;
+            }
             return Err(MediaError::Unauthorized(
                 "Host or token invalidated while establishing WHIP ingest".into(),
             ));
@@ -599,7 +618,7 @@ impl MediaService {
                 let started_at = session.started_at;
                 room.streams().insert(target_stream_id.clone(), session);
                 Some(ChatEvent::stream_started(
-                    target_stream_id,
+                    target_stream_id.clone(),
                     host_id,
                     StreamSource::Obs,
                     TransportMode::Sfu,
@@ -617,7 +636,7 @@ impl MediaService {
                         self.sfu_activated_at
                             .insert(target_stream_id.clone(), Utc::now());
                         Some(ChatEvent::stream_mode_changed(
-                            target_stream_id,
+                            target_stream_id.clone(),
                             TransportMode::Sfu,
                             cutover_reason,
                         ))
@@ -626,7 +645,7 @@ impl MediaService {
                         let now = Utc::now();
                         sess.started_at = now;
                         Some(ChatEvent::stream_started(
-                            target_stream_id,
+                            target_stream_id.clone(),
                             host_id,
                             StreamSource::Browser,
                             TransportMode::Sfu,
@@ -645,7 +664,7 @@ impl MediaService {
                     let started_at = session.started_at;
                     room.streams().insert(target_stream_id.clone(), session);
                     Some(ChatEvent::stream_started(
-                        target_stream_id,
+                        target_stream_id.clone(),
                         host_id,
                         StreamSource::Browser,
                         TransportMode::Sfu,
@@ -658,6 +677,18 @@ impl MediaService {
         self.rooms.cancel_release_task(room_link);
         if let Some(ev) = event_to_broadcast {
             Self::broadcast_event(&room, ev).await;
+        }
+
+        // Re-evaluate Auto recovery if viewers departed while WHIP was pending or in flight.
+        if source == StreamSource::Browser {
+            let users = room.users();
+            let should_schedule = room
+                .streams()
+                .get(&target_stream_id)
+                .is_some_and(|sess| Self::is_p2p_recovery_eligible(&users, &sess));
+            if should_schedule {
+                self.schedule_p2p_hysteresis(room_link, &target_stream_id);
+            }
         }
 
         let mut headers = upstream.headers;
@@ -835,14 +866,7 @@ impl MediaService {
                 )
                 .await;
             }
-            if let Err(e) = self.rooms.post_stream_ended_check(&session.room_link).await {
-                if !matches!(e, RoomError::RoomNotFound) {
-                    eprintln!(
-                        "post_stream_ended_check error after WHIP DELETE in room {}: {}",
-                        session.room_link, e
-                    );
-                }
-            }
+            self.run_post_ended_check_best_effort(&session.room_link).await;
         }
 
         let upstream = upstream_res?;
@@ -939,17 +963,7 @@ impl MediaService {
                     let Some(mut session) = room.streams().get_mut(&sid) else {
                         return;
                     };
-                    if session.source != StreamSource::Browser
-                        || session.transport_mode != TransportMode::Sfu
-                    {
-                        return;
-                    }
-                    let TransportPreference::Auto { p2p_max_viewers } = session.preference else {
-                        return;
-                    };
-                    let viewer_count = Self::count_viewers(&users, session.publisher_id);
-                    let failed_online = Self::has_failed_viewer_online(&users, &session);
-                    if viewer_count > p2p_max_viewers as usize || failed_online {
+                    if !Self::is_p2p_recovery_eligible(&users, &session) {
                         return;
                     }
                     session.transport_mode = TransportMode::P2p;
@@ -1052,6 +1066,31 @@ impl MediaService {
                 } else {
                     TransportMode::Sfu
                 }
+            }
+        }
+    }
+
+    fn is_p2p_recovery_eligible(users: &[i32], session: &StreamSession) -> bool {
+        if session.source != StreamSource::Browser
+            || session.transport_mode != TransportMode::Sfu
+            || session.liveion_resource.is_none()
+        {
+            return false;
+        }
+        let TransportPreference::Auto { p2p_max_viewers } = session.preference else {
+            return false;
+        };
+        let viewer_count = Self::count_viewers(users, session.publisher_id);
+        viewer_count <= p2p_max_viewers as usize && !Self::has_failed_viewer_online(users, session)
+    }
+
+    pub(crate) async fn run_post_ended_check_best_effort(&self, room_link: &str) {
+        if let Err(e) = self.rooms.post_stream_ended_check(room_link).await {
+            if !matches!(e, RoomError::RoomNotFound) {
+                eprintln!(
+                    "post_stream_ended_check error in room {}: {}",
+                    room_link, e
+                );
             }
         }
     }

@@ -7,8 +7,6 @@ use serde_json::Value;
 use tokio::task::JoinHandle;
 
 use crate::model::chat::Event as ChatEvent;
-use crate::service::room::RoomError;
-
 use super::state_machine::MediaService;
 use super::types::{StreamSession, TransportMode};
 
@@ -67,14 +65,7 @@ impl MediaService {
                     )
                     .await;
 
-                    if let Err(e) = self.rooms.post_stream_ended_check(&room_link).await {
-                        if !matches!(e, RoomError::RoomNotFound) {
-                            eprintln!(
-                                "post_stream_ended_check error during SSE reconciliation in room {}: {}",
-                                room_link, e
-                            );
-                        }
-                    }
+                    self.run_post_ended_check_best_effort(&room_link).await;
                 }
             }
         }
