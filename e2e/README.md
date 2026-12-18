@@ -16,7 +16,7 @@ Playwright end-to-end test suite for Strealome (auth, rooms, chat, browser P2P W
    ```bash
    docker run --rm --network host \
      -v "$(pwd)/e2e/live777.ci.toml:/etc/live777/live777.toml:ro" \
-     ghcr.io/binbat/live777:v0.10.2 -c /etc/live777/live777.toml
+     ghcr.io/binbat/live777-server:0.10.2 live777 -c /etc/live777/live777.toml
    ```
 
 ## Commands
