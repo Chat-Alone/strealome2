@@ -147,9 +147,15 @@ async function bootstrap() {
     const broadcastTitleInput = document.getElementById('broadcastTitleInput');
     const offlineRoomTitle = document.getElementById('offlineRoomTitle');
 
+    function hideLoadingOverlay() {
+        if (loadingContainer) {
+            loadingContainer.style.display = 'none';
+        }
+    }
+
     const roomId = getRoomIdFromUrl();
     if (!roomId) {
-        if (loadingContainer) loadingContainer.style.display = 'none';
+        hideLoadingOverlay();
         streamContainer?.classList.add('offline-stream');
         if (offlineOverlay) {
             offlineOverlay.textContent = '无效房间号';
@@ -166,6 +172,12 @@ async function bootstrap() {
         hostId: null,
         roomDetail: null,
     };
+
+    function showInitialOfflineStage() {
+        if (state.roomDetail) return;
+        streamContainer?.classList.add('offline-stream');
+        offlineOverlay?.classList.add('active');
+    }
 
     function syncHostAndLiveControls() {
         const isHost = state.isHost;
@@ -236,7 +248,7 @@ async function bootstrap() {
             console.error('获取房间详情失败:', err);
             showErrorToast('无法获取房间详情。');
         } finally {
-            if (loadingContainer) loadingContainer.style.display = 'none';
+            hideLoadingOverlay();
         }
     }
 
@@ -258,6 +270,8 @@ async function bootstrap() {
     });
 
     ws.on('close', (info) => {
+        hideLoadingOverlay();
+        showInitialOfflineStage();
         if (info.code === 4004) {
             showErrorToast('房间不存在或无法加入。');
             disableChatInput('无法连接到聊天。');
@@ -270,6 +284,8 @@ async function bootstrap() {
     });
 
     ws.on('error', () => {
+        hideLoadingOverlay();
+        showInitialOfflineStage();
         showErrorToast('WebSocket连接发生错误。');
     });
 
@@ -300,7 +316,8 @@ async function bootstrap() {
         ws.connect(roomId, token);
     } catch (err) {
         console.error('获取 WebSocket 令牌失败:', err);
-        if (loadingContainer) loadingContainer.style.display = 'none';
+        hideLoadingOverlay();
+        showInitialOfflineStage();
         disableChatInput('聊天凭证获取失败。');
         showErrorToast(err.message || '无法获取WebSocket令牌。');
     }

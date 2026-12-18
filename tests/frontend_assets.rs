@@ -387,3 +387,30 @@ fn test_es_module_imports_and_exports_integrity() {
         }
     }
 }
+
+#[test]
+fn test_main_js_clears_loading_overlay_on_ws_failure() {
+    let main_js = std::fs::read_to_string("frontend/public/js/main.js")
+        .expect("read frontend/public/js/main.js");
+
+    let ws_close_idx = main_js
+        .find("ws.on('close'")
+        .expect("main.js must register ws.on('close')");
+    let ws_error_idx = main_js
+        .find("ws.on('error'")
+        .expect("main.js must register ws.on('error')");
+    let close_block = &main_js[ws_close_idx..ws_error_idx];
+
+    let after_error = &main_js[ws_error_idx..];
+    let error_end = after_error.find("});").unwrap_or(after_error.len());
+    let error_block = &after_error[..error_end];
+
+    assert!(
+        close_block.contains("hideLoadingOverlay") || close_block.contains("loadingContainer.style.display"),
+        "ws.on('close') must hide #loadingContainer so initial WS failure does not trap the UI"
+    );
+    assert!(
+        error_block.contains("hideLoadingOverlay") || error_block.contains("loadingContainer.style.display"),
+        "ws.on('error') must hide #loadingContainer so initial WS errors do not trap the UI"
+    );
+}
