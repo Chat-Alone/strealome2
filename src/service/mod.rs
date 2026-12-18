@@ -1,6 +1,7 @@
 pub mod user;
 pub mod chat;
 pub mod room;
+pub mod media;
 mod error;
 
 pub use error::Error;

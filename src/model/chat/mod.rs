@@ -5,7 +5,9 @@ mod message;
 mod author;
 mod signal;
 
-pub use signal::{Signal, Event, Message, Payload};
+#[allow(unused_imports)]
+pub use signal::ClientRtcSignal;
+pub use signal::{Event, Message, Payload, Signal};
 pub use author::Author;
 
 // pub use message::{Message, MessagePayload};
