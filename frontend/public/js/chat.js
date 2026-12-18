@@ -392,10 +392,11 @@ export function initChatUI({
         try {
             await transferHost(roomId, targetUserId);
             showSuccessToast(`所有权已成功转移给 ${targetUsername}。`);
-            hostUserId = targetUserId;
-            updateRoomNameEditability();
-            onHostChanged?.(targetUserId);
-            await refreshViewers();
+            if (!ws?.isConnected()) {
+                setHostId(targetUserId);
+                onHostChanged?.(targetUserId);
+                await refreshViewers();
+            }
         } catch (err) {
             console.error('转移所有权失败:', err);
             showErrorToast(err.message || '转移所有权失败。');

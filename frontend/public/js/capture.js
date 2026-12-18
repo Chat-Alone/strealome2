@@ -355,9 +355,13 @@ export class MediaCaptureManager {
             this._detachVideoTrackEnded(track);
             this._ownedTracks.delete(track);
             if (this.previewVideoStream?.getVideoTracks().includes(track)) {
+                const deadStream = this.previewVideoStream;
                 this.previewVideoStream = null;
                 this.previewVideoSource = null;
                 this.previewVideoSettings = null;
+                for (const audioTrack of deadStream.getAudioTracks()) {
+                    this._stopTrack(audioTrack);
+                }
                 this._reconnectAudioSources();
             }
             this.onTrackEndedCallback?.({
@@ -626,7 +630,15 @@ export class MediaCaptureManager {
             this.micGainNode?.gain.setValueAtTime(this.mixState.micGain, now);
             this.micMuteNode?.gain.setValueAtTime(micMuteValue, now);
             this.monitorGainNode?.gain.setValueAtTime(monitorValue, now);
-            return;
+            const usingMixedOutput =
+                this.audioCtx.state === 'running' &&
+                (!this.broadcastStream ||
+                    this.audioDest?.stream
+                        ?.getAudioTracks()
+                        .some((t) => this.broadcastStream.getAudioTracks().includes(t)));
+            if (usingMixedOutput) {
+                return;
+            }
         }
 
         // Fallback when Web Audio API is unavailable: toggle raw track enablement directly.
@@ -818,7 +830,12 @@ export class MediaCaptureManager {
         const outTracks = [videoTrack];
         if (sysTrack || micTrack) {
             const hasWebAudio = await this._ensureAudioGraph();
-            if (hasWebAudio && this.audioDest) {
+            const hasSingleAudio = Boolean(sysTrack) !== Boolean(micTrack);
+            const useWebAudio =
+                hasWebAudio &&
+                this.audioDest &&
+                !(hasSingleAudio && this.audioCtx?.state !== 'running');
+            if (useWebAudio) {
                 this._reconnectAudioSources();
                 this._applyMixGains();
                 const mixedTrack = this._getLiveTrack(this.audioDest.stream, 'audio');
@@ -826,10 +843,12 @@ export class MediaCaptureManager {
                     outTracks.push(mixedTrack);
                 }
             } else {
-                // Fallback when Web Audio API is unavailable: pass single track directly.
+                // Fallback when Web Audio API is unavailable or suspended for a single track: pass raw track directly.
                 const singleTrack = micTrack || sysTrack;
                 this._applyMixGains();
-                outTracks.push(singleTrack);
+                if (singleTrack) {
+                    outTracks.push(singleTrack);
+                }
             }
         }
 

@@ -17,9 +17,10 @@ cors = ["*"]
 # on port 3478 and dispatches sessions by ICE ufrag. Supporting passive ICE-TCP
 # improves reliability across China <-> US routes where UDP may be throttled.
 ice_addrs = ["udp://0.0.0.0:3478", "tcp://0.0.0.0:3478"]
-# Server-side WHIP/WHEP sessions run as ICE Lite (RFC 8445 section 2.7).
-# Set false only if the host itself is behind NAT and needs srflx/relay candidates.
-ice_lite = true
+# Default to full ICE (ice_lite = false) so [[ice_servers]] STUN discovery works
+# on both direct-public-IP hosts and 1:1-NAT VPSes. Setting ice_lite = true is
+# safe only when a public IP is bound directly on the host network interface.
+ice_lite = false
 
 # Explicit public STUN servers advertised to WHIP/WHEP clients via Link headers
 # (modern live777 defaults to LAN-only with no built-in STUN).

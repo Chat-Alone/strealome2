@@ -109,8 +109,17 @@ export async function fetchWsToken() {
  * Fetch public user info (`{ id, name, created_at }`) for a room member.
  */
 export async function fetchUserDetails(roomId, userId) {
+    if (
+        userId === null ||
+        userId === undefined ||
+        userId === '' ||
+        typeof userId === 'boolean' ||
+        (typeof userId === 'string' && userId.trim() === '')
+    ) {
+        throw new Error(`无效的用户 ID: ${userId}`);
+    }
     const numericId = Number(userId);
-    if (!Number.isFinite(numericId)) {
+    if (!Number.isInteger(numericId)) {
         throw new Error(`无效的用户 ID: ${userId}`);
     }
     return requestJson('/room/user', {

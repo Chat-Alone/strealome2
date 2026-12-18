@@ -1,0 +1,7 @@
+target/
+.git/
+.worktrees/
+.superpowers/
+deploy/data/
+deploy/.env
+res/*.db

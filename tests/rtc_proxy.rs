@@ -1035,7 +1035,47 @@ async fn test_patch_and_delete_enforce_session_owner_and_delete_broadcasts_strea
         .to_string();
     let _ = drain_events(&mut rx2);
 
-    // Unknown proxy session -> 404
+    // Unauthenticated or invalid-token PATCH/DELETE on unknown proxy session -> 401 (no existence oracle)
+    let (unauth_missing_patch, _, _) = send_rtc(
+        &app.router,
+        Method::PATCH,
+        "/rtc/session/nonexistent-proxy-id",
+        None,
+        None,
+        Some("application/trickle-ice-sdpfrag"),
+        None,
+        b"a=candidate:1",
+    )
+    .await;
+    assert_eq!(unauth_missing_patch, StatusCode::UNAUTHORIZED);
+
+    let (unauth_missing_delete, _, _) = send_rtc(
+        &app.router,
+        Method::DELETE,
+        "/rtc/session/nonexistent-proxy-id",
+        None,
+        None,
+        None,
+        None,
+        b"",
+    )
+    .await;
+    assert_eq!(unauth_missing_delete, StatusCode::UNAUTHORIZED);
+
+    let (bad_tok_missing_patch, _, _) = send_rtc(
+        &app.router,
+        Method::PATCH,
+        "/rtc/session/nonexistent-proxy-id",
+        None,
+        Some("not-a-valid-jwt"),
+        Some("application/trickle-ice-sdpfrag"),
+        None,
+        b"a=candidate:1",
+    )
+    .await;
+    assert_eq!(bad_tok_missing_patch, StatusCode::UNAUTHORIZED);
+
+    // Unknown proxy session -> 404 for authenticated callers
     let (missing_patch, _, _) = send_rtc(
         &app.router,
         Method::PATCH,

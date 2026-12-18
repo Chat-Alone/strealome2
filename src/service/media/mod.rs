@@ -37,6 +37,10 @@ mod tests {
         fail_next_whip: Arc<AtomicBool>,
         whip_entered: Option<Arc<Notify>>,
         whip_release: Option<Arc<Notify>>,
+        whep_entered: Option<Arc<Notify>>,
+        whep_release: Option<Arc<Notify>>,
+        delete_entered: Option<Arc<Notify>>,
+        delete_release: Option<Arc<Notify>>,
         whip_calls: Arc<Mutex<Vec<(String, Option<String>, String)>>>,
         whep_calls: Arc<Mutex<Vec<(String, Option<String>, String)>>>,
         patch_calls: Arc<Mutex<Vec<(String, Option<String>, Option<String>, String)>>>,
@@ -134,6 +138,12 @@ mod tests {
         if !mock.check_auth(&headers) {
             return (StatusCode::UNAUTHORIZED, HeaderMap::new(), Bytes::new()).into_response();
         }
+        if let Some(entered) = &mock.whep_entered {
+            entered.notify_one();
+        }
+        if let Some(release) = &mock.whep_release {
+            release.notified().await;
+        }
         let auth = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
@@ -204,6 +214,12 @@ mod tests {
     ) -> impl IntoResponse {
         if !mock.check_auth(&headers) {
             return StatusCode::UNAUTHORIZED.into_response();
+        }
+        if let Some(entered) = &mock.delete_entered {
+            entered.notify_one();
+        }
+        if let Some(release) = &mock.delete_release {
+            release.notified().await;
         }
         let auth = headers
             .get(header::AUTHORIZATION)
@@ -1457,5 +1473,299 @@ mod tests {
         assert!(rooms.get_room_by_link(&solo_link).is_err());
 
         server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_failed_initial_sfu_whip_removes_ghost_session_and_preserves_p2p_cutover() {
+        let mock = MockLiveion::with_secret(None);
+        let (base_url, server_handle) = spawn_mock_liveion(mock.clone()).await;
+        let cfg = test_config(base_url, None);
+        let rooms = Rooms::with_release_duration(Duration::from_millis(120));
+        let media = MediaService::new(cfg, rooms.clone());
+
+        // Case A: Initial SFU pre-declaration followed by failing WHIP removes ghost session
+        let room = rooms.create_host_by(1, "StillbornSfu".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(16);
+        let (tx2, mut rx2) = mpsc::channel(16);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+        let _ = drain_events(&mut rx2);
+
+        let (sfu_sid, mode) = media
+            .start_browser_stream(&link, 1, TransportPreference::ForceSfu)
+            .await
+            .unwrap();
+        assert_eq!(mode, TransportMode::Sfu);
+        assert!(room.has_active_streams());
+
+        mock.fail_next_whip.store(true, Ordering::SeqCst);
+        let err = media
+            .proxy_whip(
+                &link,
+                1,
+                StreamSource::Browser,
+                None,
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            MediaError::UpstreamStatus(reqwest::StatusCode::INTERNAL_SERVER_ERROR, _)
+        ));
+        assert!(
+            !room.has_active_streams(),
+            "failed initial SFU proxy_whip must remove stillborn ghost session {sfu_sid}"
+        );
+        assert!(drain_events(&mut rx2).is_empty());
+
+        // Case B: P2P -> SFU cutover WHIP failure must preserve existing P2P session
+        let (p2p_sid, p2p_mode) = media
+            .start_browser_stream(&link, 1, TransportPreference::Auto { p2p_max_viewers: 3 })
+            .await
+            .unwrap();
+        assert_eq!(p2p_mode, TransportMode::P2p);
+        let _ = drain_events(&mut rx2);
+
+        media
+            .update_preference(&link, 1, &p2p_sid, TransportPreference::ForceSfu)
+            .await
+            .unwrap();
+        mock.fail_next_whip.store(true, Ordering::SeqCst);
+        let cutover_err = media
+            .proxy_whip(
+                &link,
+                1,
+                StreamSource::Browser,
+                None,
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            cutover_err,
+            MediaError::UpstreamStatus(reqwest::StatusCode::INTERNAL_SERVER_ERROR, _)
+        ));
+        let preserved = room.streams().get(&p2p_sid).expect("P2P session must remain active");
+        assert_eq!(preserved.transport_mode, TransportMode::P2p);
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_start_browser_stream_revalidates_host_after_teardown_await() {
+        let delete_entered = Arc::new(Notify::new());
+        let delete_release = Arc::new(Notify::new());
+        let mut mock = MockLiveion::with_secret(None);
+        mock.delete_entered = Some(delete_entered.clone());
+        mock.delete_release = Some(delete_release.clone());
+        let (base_url, server_handle) = spawn_mock_liveion(mock).await;
+        let cfg = test_config(base_url, None);
+        let rooms = Rooms::with_release_duration(Duration::from_secs(5));
+        let media = MediaService::new(cfg, rooms.clone());
+
+        let room = rooms.create_host_by(1, "StartRevalidate".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(16);
+        let (tx2, _rx2) = mpsc::channel(16);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+
+        media
+            .proxy_whip(
+                &link,
+                1,
+                StreamSource::Obs,
+                Some(room.obs_token_version()),
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap();
+
+        let media_bg = media.clone();
+        let link_bg = link.clone();
+        let start_task = tokio::spawn(async move {
+            media_bg
+                .start_browser_stream(&link_bg, 1, TransportPreference::P2pOnly)
+                .await
+        });
+
+        delete_entered.notified().await;
+        rooms.change_host(&link, 2).await.unwrap();
+        delete_release.notify_one();
+
+        let err = start_task.await.unwrap().unwrap_err();
+        assert!(matches!(err, MediaError::Forbidden(_)));
+        assert!(!room.has_active_streams());
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_proxy_whep_cleans_up_upstream_when_stream_recovers_to_p2p_in_flight() {
+        let whep_entered = Arc::new(Notify::new());
+        let whep_release = Arc::new(Notify::new());
+        let mut mock = MockLiveion::with_secret(None);
+        mock.whep_entered = Some(whep_entered.clone());
+        mock.whep_release = Some(whep_release.clone());
+        let (base_url, server_handle) = spawn_mock_liveion(mock.clone()).await;
+        let cfg = test_config(base_url, None);
+        let rooms = Rooms::with_release_duration(Duration::from_secs(5));
+        let media = MediaService::new(cfg, rooms.clone());
+
+        let room = rooms.create_host_by(1, "WhepRace".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(16);
+        let (tx2, _rx2) = mpsc::channel(16);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+
+        let (sid, _) = media
+            .start_browser_stream(&link, 1, TransportPreference::ForceSfu)
+            .await
+            .unwrap();
+        media
+            .proxy_whip(
+                &link,
+                1,
+                StreamSource::Browser,
+                None,
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap();
+
+        let media_bg = media.clone();
+        let link_bg = link.clone();
+        let sid_bg = sid.clone();
+        let whep_task = tokio::spawn(async move {
+            media_bg
+                .proxy_whep(&link_bg, 2, Some(&sid_bg), Bytes::from_static(b"v=0"), "application/sdp")
+                .await
+        });
+
+        whep_entered.notified().await;
+        // Host switches back to P2pOnly while WHEP POST is in flight; stream_id still exists, but mode is now P2p.
+        media
+            .update_preference(&link, 1, &sid, TransportPreference::P2pOnly)
+            .await
+            .unwrap();
+        whep_release.notify_one();
+
+        let err = whep_task.await.unwrap().unwrap_err();
+        assert!(matches!(err, MediaError::NotFound(_)));
+        assert_eq!(mock.delete_calls.lock().unwrap().len(), 1);
+        assert!(media.proxy_sessions.iter().all(|e| e.value().role != ProxyRole::Whep));
+
+        server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn test_sse_event_filtering_and_inactive_publish_shapes() {
+        // Verify numeric 0 and empty array publish fields are inactive, while 1 and non-empty array are active.
+        let parsed = sse::parse_sse_stream_ids(
+            r#"[{"id":"s_zero","publish":0},{"id":"s_empty_arr","publish":[]},{"id":"s_one","publish":1},{"id":"s_arr","publish":[{"id":"p1"}]}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            HashSet::from(["s_one".to_string(), "s_arr".to_string()])
+        );
+
+        let room = {
+            let mock = MockLiveion::with_secret(None);
+            let rooms = Rooms::with_release_duration(Duration::from_secs(5));
+            let room = rooms.create_host_by(1, "SseFilter".into()).await;
+            let link = room.share_link();
+            let (tx1, _rx1) = mpsc::channel(16);
+            rooms.join_room(&link, 1, tx1).await.unwrap();
+
+            let obs_sid = StreamSession::stream_id_for(&link, 1, StreamSource::Obs);
+            // Non-snapshot SSE events (`ping`, `heartbeat`, `error`) with empty data must NOT drop active streams,
+            // and `event:` must reset on blank line so a subsequent unnamed snapshot is processed.
+            *mock.sse_frames.lock().unwrap() = vec![
+                "event: ping\ndata: []\n\n".to_string(),
+                "event: heartbeat\ndata: {}\n\n".to_string(),
+                "event: error\ndata: {\"streams\":[]}\n\n".to_string(),
+                "event: ping\n\n".to_string(),
+                format!("data: [{{\"id\":\"{obs_sid}\",\"publish\":1}}]\n\n"),
+            ];
+
+            let (base_url, server_handle) = spawn_mock_liveion(mock).await;
+            let cfg = test_config(base_url, None);
+            let media = MediaService::with_timings(
+                cfg,
+                rooms.clone(),
+                Duration::from_secs(10),
+                Duration::from_secs(15),
+                Duration::from_millis(50),
+            );
+
+            media
+                .proxy_whip(
+                    &link,
+                    1,
+                    StreamSource::Obs,
+                    Some(room.obs_token_version()),
+                    Bytes::from_static(b"v=0"),
+                    "application/sdp",
+                )
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(80)).await;
+
+            let sse_handle = media.spawn_sse_sync();
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            assert!(room.has_active_streams());
+
+            // Now send an explicit `event: streams` frame with publish: [] -> marks stream inactive and cleans it up.
+            sse_handle.abort();
+            server_handle.abort();
+            (room, obs_sid)
+        };
+
+        let mock2 = MockLiveion::with_secret(None);
+        mock2.sse_frames.lock().unwrap().push(format!(
+            "event: streams\ndata: [{{\"id\":\"{}\",\"publish\":[]}}]\n\n",
+            room.1
+        ));
+        let (base_url2, server_handle2) = spawn_mock_liveion(mock2).await;
+        let cfg2 = test_config(base_url2, None);
+        let rooms2 = Rooms::with_release_duration(Duration::from_secs(5));
+        let room2 = rooms2.create_host_by(1, "SseStreamsEvt".into()).await;
+        let link2 = room2.share_link();
+        let (tx2, _rx2) = mpsc::channel(16);
+        rooms2.join_room(&link2, 1, tx2).await.unwrap();
+        let media2 = MediaService::with_timings(
+            cfg2,
+            rooms2,
+            Duration::from_secs(10),
+            Duration::from_secs(15),
+            Duration::from_millis(50),
+        );
+        media2
+            .proxy_whip(
+                &link2,
+                1,
+                StreamSource::Obs,
+                Some(room2.obs_token_version()),
+                Bytes::from_static(b"v=0"),
+                "application/sdp",
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let sse_handle2 = media2.spawn_sse_sync();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(!room2.has_active_streams());
+
+        sse_handle2.abort();
+        server_handle2.abort();
     }
 }

@@ -579,6 +579,9 @@ class RtcSignalingSession {
         this.etag = etag;
 
         await this.pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+        if (this.stopped || !this.pc || this.pc.signalingState === 'closed') {
+            return { aborted: true };
+        }
         if (this.sessionUrl && this.trickleSupported && this.pendingCandidates.length > 0) {
             this._flushTrickleQueue();
         }

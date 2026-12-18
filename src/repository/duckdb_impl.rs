@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use tokio::{sync::Mutex, time };
 use duckdb::{Connection, Result as DuckDBResult, Error as DuckDBError, Row, params};
 
-use crate::model::UserModel;
+use crate::model::user::UserModel;
 
 use super::{RepoConfig, Repository, Error};
 use super::crud::CRUD;

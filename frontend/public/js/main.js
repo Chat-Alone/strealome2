@@ -200,6 +200,21 @@ async function bootstrap() {
         stopLiveHeaderBtn?.classList.toggle('hidden', !(isHost && isLive));
     }
 
+    function resetStageToOffline(roomTitle) {
+        stopStatsPolling();
+        state.isLive = false;
+        state.activeStream = null;
+        state.liveMode = null;
+        broadcastPanel.setLiveState(false, null);
+        broadcastPanel.setObsLiveState(false, null);
+        syncHostHeaderButtons();
+        stagePlayer.setOffline({
+            isHost: state.isHost,
+            coverUrl: state.coverUrl,
+            title: roomTitle ?? (state.roomDetail?.name || offlineRoomTitle?.textContent || ''),
+        });
+    }
+
     function showInitialOfflineStage() {
         if (state.roomDetail) return;
         stagePlayer.setOffline({
@@ -239,8 +254,6 @@ async function bootstrap() {
                     coverUrl: state.coverUrl,
                     title: state.roomDetail?.name || offlineRoomTitle?.textContent || '',
                 });
-            } else if (state.activeStream?.source === 'obs') {
-                await activateStageForStream(state.activeStream);
             }
         },
         onRoomNameChanged: (newName) => {
@@ -262,7 +275,11 @@ async function bootstrap() {
         try {
             await stopStream(roomId, sid);
         } catch (err) {
-            if (err?.status !== 404) {
+            const msg = String(err?.message || '');
+            if (err?.status === 404 || /not found/i.test(msg)) {
+                await stopViewerTransports();
+                resetStageToOffline();
+            } else {
                 showErrorToast(`停止直播失败: ${err?.message || err}`);
             }
         }
@@ -545,6 +562,11 @@ async function bootstrap() {
         const targetSid = stream.stream_id;
         const myGen = ++playbackGen;
 
+        if (pendingViewerWhep) {
+            const oldPending = pendingViewerWhep;
+            pendingViewerWhep = null;
+            await oldPending.stop().catch(() => {});
+        }
         if (!makeBeforeBreak && activeViewerWhep) {
             const old = activeViewerWhep;
             activeViewerWhep = null;
@@ -553,6 +575,9 @@ async function bootstrap() {
         if (activeViewerP2p) {
             activeViewerP2p.close();
             activeViewerP2p = null;
+        }
+        if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) {
+            return;
         }
 
         const nextP2p = new P2pViewerManager();
@@ -642,9 +667,11 @@ async function bootstrap() {
                 activeViewerWhep = null;
             }
             await previewWhep.stop().catch(() => {});
-            state.obsPreviewActive = false;
-            stagePlayer.setObsPreviewState(false, null);
-            showErrorToast(`开启 OBS 预览失败: ${err?.message || err}`);
+            if (myGen === playbackGen) {
+                state.obsPreviewActive = false;
+                stagePlayer.setObsPreviewState(false, null);
+                showErrorToast(`开启 OBS 预览失败: ${err?.message || err}`);
+            }
         }
     }
 
@@ -729,19 +756,24 @@ async function bootstrap() {
             }
 
             if (!activeStream) {
-                stopStatsPolling();
                 await stopViewerTransports();
-                state.isLive = false;
-                state.activeStream = null;
-                state.liveMode = null;
-                broadcastPanel.setLiveState(false, null);
-                broadcastPanel.setObsLiveState(false, null);
+                resetStageToOffline(detail?.name || '');
+            } else if (
+                state.isLive &&
+                state.activeStream &&
+                activeStream.stream_id === state.activeStream.stream_id &&
+                activeStream.started_at === state.activeStream.started_at &&
+                activeStream.transport_mode === 'sfu' &&
+                state.liveMode === 'sfu' &&
+                ((activeStream.source === 'obs' && state.isHost) ||
+                    Boolean(activeViewerWhep?.session && !activeViewerWhep.session.stopped))
+            ) {
+                state.activeStream = activeStream;
+                state.liveMode = activeStream.transport_mode;
+                broadcastPanel.setObsLiveState(activeStream.source === 'obs', activeStream.stream_id);
+                broadcastPanel.setLiveState(true, activeStream.source);
                 syncHostHeaderButtons();
-                stagePlayer.setOffline({
-                    isHost: state.isHost,
-                    coverUrl: state.coverUrl,
-                    title: detail?.name || '',
-                });
+                startStatsPolling();
             } else {
                 await activateStageForStream(activeStream);
             }
@@ -915,29 +947,19 @@ async function bootstrap() {
         if (state.activeStream && data?.stream_id && data.stream_id !== state.activeStream.stream_id) {
             return;
         }
-        stopStatsPolling();
         if (state.isBrowserBroadcasting) {
             await cleanupHostBroadcast();
         }
         await stopViewerTransports();
-
-        state.isLive = false;
-        state.activeStream = null;
-        state.liveMode = null;
-        broadcastPanel.setLiveState(false, null);
-        broadcastPanel.setObsLiveState(false, null);
-        syncHostHeaderButtons();
-        stagePlayer.setOffline({
-            isHost: state.isHost,
-            coverUrl: state.coverUrl,
-            title: state.roomDetail?.name || offlineRoomTitle?.textContent || '',
-        });
+        resetStageToOffline();
     });
 
     ws.on('rtc_peer_join', (data) => {
         if (!data || data.viewer_id === undefined) return;
         if (state.startingBrowserStream) {
-            state.pendingPeerJoins.push(data.viewer_id);
+            if (!state.pendingPeerJoins.includes(data.viewer_id)) {
+                state.pendingPeerJoins.push(data.viewer_id);
+            }
             return;
         }
         if (state.isBrowserBroadcasting && data.stream_id === state.activeStream?.stream_id) {
@@ -947,6 +969,7 @@ async function bootstrap() {
 
     ws.on('rtc_peer_leave', (data) => {
         if (!data || data.viewer_id === undefined) return;
+        state.pendingPeerJoins = state.pendingPeerJoins.filter((id) => id !== data.viewer_id);
         if (state.isBrowserBroadcasting && data.stream_id === state.activeStream?.stream_id) {
             p2pHost.handlePeerLeave(data.viewer_id);
         }

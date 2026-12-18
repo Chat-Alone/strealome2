@@ -33,11 +33,10 @@ pub fn route(path: &str) -> Router<AppState> {
     }
 }
 
-fn extract_bearer_obs(
+fn parse_bearer_obs_claims(
     headers: &HeaderMap,
     state: &AppState,
-    room_link: &str,
-) -> Result<Option<(i32, u64)>, StatusCode> {
+) -> Result<Option<ObsPublishClaims>, StatusCode> {
     let mut auth_headers = headers.get_all(header::AUTHORIZATION).iter();
     let Some(raw_auth) = auth_headers.next() else {
         return Ok(None);
@@ -58,6 +57,17 @@ fn extract_bearer_obs(
     if claims.dom != JwtDomain::WebSocketStream || chrono::Utc::now().timestamp() >= claims.exp {
         return Err(StatusCode::UNAUTHORIZED);
     }
+    Ok(Some(claims))
+}
+
+fn extract_bearer_obs(
+    headers: &HeaderMap,
+    state: &AppState,
+    room_link: &str,
+) -> Result<Option<(i32, u64)>, StatusCode> {
+    let Some(claims) = parse_bearer_obs_claims(headers, state)? else {
+        return Ok(None);
+    };
 
     let room = state
         .rooms
@@ -73,6 +83,17 @@ fn extract_bearer_obs(
     }
 
     Ok(Some((claims.sub, claims.ver)))
+}
+
+fn ensure_authenticated_session_caller(
+    headers: &HeaderMap,
+    state: &AppState,
+) -> Result<(), StatusCode> {
+    if parse_bearer_obs_claims(headers, state)?.is_some() {
+        return Ok(());
+    }
+    let _ = extract_cookie_jwt(headers, state)?;
+    Ok(())
 }
 
 fn extract_cookie_jwt(headers: &HeaderMap, state: &AppState) -> Result<Jwt, StatusCode> {
@@ -240,7 +261,10 @@ async fn patch_session(
     body: Bytes,
 ) -> AxumResponse {
     let Some(session) = state.media.lookup_proxy_session(&proxy_id) else {
-        return StatusCode::NOT_FOUND.into_response();
+        return match ensure_authenticated_session_caller(&headers, &state) {
+            Ok(()) => StatusCode::NOT_FOUND.into_response(),
+            Err(status) => status.into_response(),
+        };
     };
 
     let (caller_id, obs_token_ver) =
@@ -282,7 +306,10 @@ async fn delete_session(
     headers: HeaderMap,
 ) -> AxumResponse {
     let Some(session) = state.media.lookup_proxy_session(&proxy_id) else {
-        return StatusCode::NOT_FOUND.into_response();
+        return match ensure_authenticated_session_caller(&headers, &state) {
+            Ok(()) => StatusCode::NOT_FOUND.into_response(),
+            Err(status) => status.into_response(),
+        };
     };
 
     let (caller_id, obs_token_ver) =

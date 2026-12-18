@@ -772,3 +772,75 @@ fn test_index_html_room_cards_contract() {
         "frontend/index.html must display 直播中 and 未开播 badges"
     );
 }
+
+#[test]
+fn test_frontend_race_guards_and_input_validation_contracts() {
+    let api_js = std::fs::read_to_string("frontend/public/js/api.js").expect("read api.js");
+    assert!(
+        api_js.contains("Number.isInteger(numericId)") && api_js.contains("userId === null"),
+        "api.js fetchUserDetails must reject null/empty/non-integer userId"
+    );
+
+    let chat_js = std::fs::read_to_string("frontend/public/js/chat.js").expect("read chat.js");
+    assert!(
+        chat_js.contains("!ws?.isConnected()"),
+        "chat.js handleTransferOwnership must defer host mutation to ws.on('transfer') when connected"
+    );
+
+    let player_js = std::fs::read_to_string("frontend/public/js/player.js").expect("read player.js");
+    let obs_layout_idx = player_js
+        .find("_applyObsCardLayout(previewing)")
+        .expect("_applyObsCardLayout must exist");
+    let obs_layout_fn = &player_js[obs_layout_idx..];
+    let remove_pos = obs_layout_fn.find("classList.remove(").unwrap();
+    let else_pos = obs_layout_fn.find("} else {").unwrap();
+    assert!(
+        obs_layout_fn[remove_pos..else_pos].contains("'z-[6]'"),
+        "player.js _applyObsCardLayout(true) must remove 'z-[6]' when switching to z-20"
+    );
+
+    let whip_whep_js =
+        std::fs::read_to_string("frontend/public/js/whip-whep.js").expect("read whip-whep.js");
+    let srd_pos = whip_whep_js
+        .find("setRemoteDescription(")
+        .expect("setRemoteDescription must exist");
+    let after_srd = &whip_whep_js[srd_pos..];
+    let flush_pos = after_srd
+        .find("_flushTrickleQueue")
+        .expect("_flushTrickleQueue must exist");
+    assert!(
+        after_srd[..flush_pos].contains("this.stopped")
+            && after_srd[..flush_pos].contains("aborted: true"),
+        "whip-whep.js must check stopped/closed state immediately after setRemoteDescription"
+    );
+
+    let capture_js =
+        std::fs::read_to_string("frontend/public/js/capture.js").expect("read capture.js");
+    assert!(
+        capture_js.contains("deadStream.getAudioTracks()")
+            && capture_js.contains("this.audioCtx?.state !== 'running'"),
+        "capture.js must stop sibling audio tracks on video end and fall back for single track when AudioContext is suspended"
+    );
+
+    let panel_js = std::fs::read_to_string("frontend/public/js/broadcast-panel.js")
+        .expect("read broadcast-panel.js");
+    assert!(
+        panel_js.contains("this.prefs.source === 'camera' && Boolean(this.prefs.mirrorPreview)")
+            && panel_js.contains("if (this.activeTab !== 'browser')")
+            && panel_js.contains("!this.isOpen() && !this.capture?.isBroadcasting"),
+        "broadcast-panel.js must gate mirror-video on camera source and guard open() tab-switch races"
+    );
+
+    let main_js = std::fs::read_to_string("frontend/public/js/main.js").expect("read main.js");
+    let on_host_idx = main_js.find("onHostChanged:").expect("onHostChanged must exist");
+    let on_name_idx = main_js.find("onRoomNameChanged:").expect("onRoomNameChanged must exist");
+    assert!(
+        !main_js[on_host_idx..on_name_idx].contains("activateStageForStream"),
+        "main.js onHostChanged must not pull WHEP on OBS host transfer"
+    );
+    assert!(
+        main_js.contains("pendingPeerJoins.filter")
+            && main_js.contains("!state.pendingPeerJoins.includes(data.viewer_id)"),
+        "main.js must deduplicate pendingPeerJoins and prune on rtc_peer_leave"
+    );
+}

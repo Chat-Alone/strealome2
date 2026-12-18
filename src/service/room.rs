@@ -43,6 +43,8 @@ pub enum RoomError {
     UserAlreadyInRoom,
     #[error("User already hosting")]
     UserAlreadyHosting,
+    #[error("Only the host can transfer ownership")]
+    NotHost,
     #[error("{0}")]
     UserError(#[from] user::UserError),
     #[error("Internal Error")]
@@ -290,12 +292,12 @@ impl Rooms {
         new_room
     }
     
-    /// return an error when:
-    /// 1. room_link is not in self.rooms
-    /// 2. new_host_id is not in the target room
-    /// 
-    /// **make sure room_link is not a ref of a Vec<String> in self.hosts**
-    pub async fn change_host(&self, room_link: &str, new_host_id: i32) -> Result<Option<StreamSession>, RoomError> {
+    async fn change_host_inner(
+        &self,
+        room_link: &str,
+        expected_host_id: Option<i32>,
+        new_host_id: i32,
+    ) -> Result<Option<StreamSession>, RoomError> {
         let outcome: Result<(Room, Option<StreamSession>), RoomError> = {
             match self.rooms.entry(room_link.to_string()) {
                 Entry::Vacant(_) => Err(RoomError::RoomNotFound),
@@ -303,7 +305,9 @@ impl Rooms {
                     let room = entry.get();
                     let old_host_id = room.host_id.load(Ordering::SeqCst);
 
-                    if new_host_id == old_host_id {
+                    if expected_host_id.is_some_and(|exp| exp != old_host_id) {
+                        Err(RoomError::NotHost)
+                    } else if new_host_id == old_host_id {
                         Err(RoomError::UserAlreadyHosting)
                     } else if let Err(e) = room.contains_user(new_host_id) {
                         Err(e)
@@ -344,6 +348,26 @@ impl Rooms {
             eprintln!("transfer broadcast loss in room {}: {}", room_link, e);
         }
         Ok(removed_stream)
+    }
+
+    /// return an error when:
+    /// 1. room_link is not in self.rooms
+    /// 2. new_host_id is not in the target room
+    /// 
+    /// **make sure room_link is not a ref of a Vec<String> in self.hosts**
+    pub async fn change_host(&self, room_link: &str, new_host_id: i32) -> Result<Option<StreamSession>, RoomError> {
+        self.change_host_inner(room_link, None, new_host_id).await
+    }
+
+    /// Atomically verify `expected_host_id` under the room lock before transferring host ownership.
+    pub async fn change_host_if_host(
+        &self,
+        room_link: &str,
+        expected_host_id: i32,
+        new_host_id: i32,
+    ) -> Result<Option<StreamSession>, RoomError> {
+        self.change_host_inner(room_link, Some(expected_host_id), new_host_id)
+            .await
     }
 
     /// **make sure room_link is not a ref of a Vec<String> in self.hosts**
@@ -1253,5 +1277,45 @@ mod media_lifecycle_tests {
         tokio::time::sleep(Duration::from_millis(180)).await;
         assert!(rooms.get_room_by_link(&link).is_err());
         assert!(!rooms.release_tasks.contains_key(&link));
+    }
+
+    #[tokio::test]
+    async fn test_change_host_if_host_rejects_stale_expected_host_without_mutating() {
+        let rooms = Rooms::with_release_duration(Duration::from_millis(200));
+        let room = rooms.create_host_by(1, "AtomicTransfer".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(16);
+        let (tx2, _rx2) = mpsc::channel(16);
+        let (tx3, _rx3) = mpsc::channel(16);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+        rooms.join_room(&link, 3, tx3).await.unwrap();
+
+        let sid = StreamSession::stream_id_for(&link, 1, StreamSource::Obs);
+        room.streams()
+            .insert(sid.clone(), StreamSession::new_obs(sid.clone(), 1, Some("/s/obs".into())));
+
+        // Transfer host from 1 -> 2 first
+        let removed_first = rooms.change_host_if_host(&link, 1, 2).await.unwrap();
+        assert_eq!(removed_first.as_ref().map(|s| s.stream_id.as_str()), Some(sid.as_str()));
+        assert_eq!(room.host_id(), 2);
+        let ver_after_first = room.obs_token_version();
+
+        // Stale caller (still thinking host is 1) attempts concurrent transfer to 3 -> NotHost
+        let new_sid = StreamSession::stream_id_for(&link, 2, StreamSource::Browser);
+        room.streams().insert(
+            new_sid.clone(),
+            StreamSession::new_browser(new_sid.clone(), 2, TransportPreference::P2pOnly, TransportMode::P2p),
+        );
+        let stale_err = rooms.change_host_if_host(&link, 1, 3).await.unwrap_err();
+        assert!(matches!(stale_err, RoomError::NotHost));
+        assert_eq!(room.host_id(), 2);
+        assert_eq!(room.obs_token_version(), ver_after_first);
+        assert!(room.streams().contains_key(&new_sid));
+
+        // Actual host 2 succeeds
+        let removed_second = rooms.change_host_if_host(&link, 2, 3).await.unwrap();
+        assert_eq!(removed_second.as_ref().map(|s| s.stream_id.as_str()), Some(new_sid.as_str()));
+        assert_eq!(room.host_id(), 3);
     }
 }

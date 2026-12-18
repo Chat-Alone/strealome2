@@ -302,6 +302,7 @@ export class StagePlayer {
         if (previewing) {
             this.obsStageCard.classList.remove(
                 'inset-0',
+                'z-[6]',
                 'items-center',
                 'justify-center',
                 'p-4',

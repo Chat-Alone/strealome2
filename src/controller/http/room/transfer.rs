@@ -1,6 +1,7 @@
 use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::{routing, Router};
+use crate::service::room::RoomError;
 use super::{AppState, Jwt, Response};
 
 #[derive(serde::Deserialize)]
@@ -15,20 +16,18 @@ async fn post(jwt: Jwt, State(s): State<AppState>, Json(req): Json<PostRequest>)
         target_id: new_host_id,
     } = req;
 
-    let room = match s.rooms.get_room_by_link(&target_room) {
-        Ok(room) => room,
-        Err(e) => return e.into(),
-    };
-
-    if room.host_id() != jwt.sub {
-        return Response::fail(
-            StatusCode::FORBIDDEN,
-            Some("Only the host can transfer ownership"),
-        );
-    }
-
-    let removed_stream = match s.rooms.change_host(&target_room, new_host_id).await {
+    let removed_stream = match s
+        .rooms
+        .change_host_if_host(&target_room, jwt.sub, new_host_id)
+        .await
+    {
         Ok(stream) => stream,
+        Err(RoomError::NotHost) => {
+            return Response::fail(
+                StatusCode::FORBIDDEN,
+                Some("Only the host can transfer ownership"),
+            );
+        }
         Err(e) => return e.into(),
     };
 

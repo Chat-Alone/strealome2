@@ -299,7 +299,10 @@ export class BroadcastPanel {
         if (this.micGainValue) this.micGainValue.textContent = `${this.prefs.micGain}%`;
 
         if (this.previewMirrorToggle) this.previewMirrorToggle.checked = Boolean(this.prefs.mirrorPreview);
-        this.previewVideo?.classList.toggle('mirror-video', Boolean(this.prefs.mirrorPreview));
+        this.previewVideo?.classList.toggle(
+            'mirror-video',
+            this.prefs.source === 'camera' && Boolean(this.prefs.mirrorPreview),
+        );
         if (this.localMonitorCheckbox) this.localMonitorCheckbox.checked = Boolean(this.localMonitor);
 
         this._syncTransportUI();
@@ -468,7 +471,10 @@ export class BroadcastPanel {
         listen(this.previewMirrorToggle, 'change', () => {
             this.prefs.mirrorPreview = Boolean(this.previewMirrorToggle?.checked);
             this._savePrefs();
-            this.previewVideo?.classList.toggle('mirror-video', this.prefs.mirrorPreview);
+            this.previewVideo?.classList.toggle(
+                'mirror-video',
+                this.prefs.source === 'camera' && Boolean(this.prefs.mirrorPreview),
+            );
             this.onMirrorChange?.(this.prefs.mirrorPreview);
         });
 
@@ -1191,8 +1197,11 @@ export class BroadcastPanel {
         }
 
         await this._refreshDeviceLists();
+        if (this.activeTab !== 'browser') {
+            return;
+        }
         if (!this._isPreviewSessionValid(sessionGen)) {
-            if (!this.capture?.isBroadcasting) {
+            if (!this.isOpen() && !this.capture?.isBroadcasting) {
                 await this.capture?.stopPreviewOnly();
             }
             return;

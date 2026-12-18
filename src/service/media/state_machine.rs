@@ -156,8 +156,20 @@ impl MediaService {
 
         // Tear down any existing stream before registering the new broadcast.
         let existing = Self::drain_room_streams(&room);
+        let had_existing = !existing.is_empty();
         for old in existing {
             self.teardown_session(room_link, old, "replaced").await;
+        }
+
+        // Re-validate after `.await` so a concurrent host transfer cannot allow a deposed host to publish.
+        let room = self.rooms.get_room_by_link(room_link)?;
+        if room.host_id() != host_id {
+            if had_existing {
+                self.run_post_ended_check_best_effort(room_link).await;
+            }
+            return Err(MediaError::Forbidden(
+                "Only the room host can start a stream".into(),
+            ));
         }
 
         let viewer_count = Self::count_viewers(&room.users(), host_id);
@@ -549,16 +561,26 @@ impl MediaService {
         {
             Ok(resp) => resp,
             Err(err) => {
-                if replaced_any {
-                    self.run_post_ended_check_best_effort(room_link).await;
-                }
+                self.cleanup_failed_whip(
+                    room_link,
+                    &target_stream_id,
+                    source,
+                    declared_browser_started_at,
+                    replaced_any,
+                )
+                .await;
                 return Err(err);
             }
         };
         let Some(upstream_location) = upstream.location else {
-            if replaced_any {
-                self.run_post_ended_check_best_effort(room_link).await;
-            }
+            self.cleanup_failed_whip(
+                room_link,
+                &target_stream_id,
+                source,
+                declared_browser_started_at,
+                replaced_any,
+            )
+            .await;
             return Err(MediaError::Upstream(
                 "liveion WHIP response missing Location".into(),
             ));
@@ -586,9 +608,14 @@ impl MediaService {
         };
         if !room_still_valid {
             let _ = self.client.delete_session(&upstream_location).await;
-            if replaced_any {
-                self.run_post_ended_check_best_effort(room_link).await;
-            }
+            self.cleanup_failed_whip(
+                room_link,
+                &target_stream_id,
+                source,
+                declared_browser_started_at,
+                replaced_any,
+            )
+            .await;
             return Err(MediaError::Unauthorized(
                 "Host or token invalidated while establishing WHIP ingest".into(),
             ));
@@ -748,7 +775,12 @@ impl MediaService {
             .get_room_by_link(room_link)
             .ok()
             .is_some_and(|r| {
-                r.contains_user(user_id).is_ok() && r.streams().contains_key(&session.stream_id)
+                r.contains_user(user_id).is_ok()
+                    && r.streams().get(&session.stream_id).is_some_and(|s| {
+                        s.transport_mode == TransportMode::Sfu
+                            && s.liveion_resource.is_some()
+                            && s.started_at == session.started_at
+                    })
             });
         if !still_active {
             let _ = self.client.delete_session(&upstream_location).await;
@@ -1088,6 +1120,34 @@ impl MediaService {
         };
         let viewer_count = Self::count_viewers(users, session.publisher_id);
         viewer_count <= p2p_max_viewers as usize && !Self::has_failed_viewer_online(users, session)
+    }
+
+    async fn cleanup_failed_whip(
+        &self,
+        room_link: &str,
+        target_stream_id: &str,
+        source: StreamSource,
+        declared_browser_started_at: Option<DateTime<Utc>>,
+        replaced_any: bool,
+    ) {
+        let mut removed_stillborn = false;
+        if source == StreamSource::Browser {
+            if let Some(orig_started_at) = declared_browser_started_at {
+                if let Ok(room) = self.rooms.get_room_by_link(room_link) {
+                    removed_stillborn = room
+                        .streams()
+                        .remove_if(target_stream_id, |_, s| {
+                            s.transport_mode == TransportMode::Sfu
+                                && s.liveion_resource.is_none()
+                                && s.started_at == orig_started_at
+                        })
+                        .is_some();
+                }
+            }
+        }
+        if replaced_any || removed_stillborn {
+            self.run_post_ended_check_best_effort(room_link).await;
+        }
     }
 
     pub(crate) async fn run_post_ended_check_best_effort(&self, room_link: &str) {

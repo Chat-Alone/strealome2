@@ -114,6 +114,7 @@ impl MediaService {
         let mut byte_stream = resp.bytes_stream();
         let mut buf: Vec<u8> = Vec::new();
         let mut data_buf = String::new();
+        let mut event_name: Option<String> = None;
 
         while let Some(chunk_res) = byte_stream.next().await {
             let chunk = chunk_res.map_err(|e| e.to_string())?;
@@ -137,15 +138,23 @@ impl MediaService {
                 let line = String::from_utf8_lossy(&line_bytes);
 
                 if line.is_empty() {
-                    if !data_buf.is_empty() {
+                    if !data_buf.is_empty() && is_snapshot_event(event_name.as_deref()) {
                         if let Some(active_ids) = parse_sse_stream_ids(&data_buf) {
                             *received_snapshot = true;
                             self.reconcile_sse_snapshot(&active_ids).await;
                         }
-                        data_buf.clear();
                     }
+                    data_buf.clear();
+                    event_name = None;
                 } else if line.starts_with(':') {
                     continue;
+                } else if let Some(rest) = line.strip_prefix("event:") {
+                    let val = rest.strip_prefix(' ').unwrap_or(rest).trim();
+                    event_name = if val.is_empty() {
+                        None
+                    } else {
+                        Some(val.to_string())
+                    };
                 } else if let Some(rest) = line.strip_prefix("data:") {
                     let val = rest.strip_prefix(' ').unwrap_or(rest);
                     if !data_buf.is_empty() {
@@ -156,6 +165,17 @@ impl MediaService {
             }
         }
         Ok(())
+    }
+}
+
+fn is_snapshot_event(event_name: Option<&str>) -> bool {
+    match event_name {
+        None => true,
+        Some(name) => {
+            name.eq_ignore_ascii_case("message")
+                || name.eq_ignore_ascii_case("streams")
+                || name.eq_ignore_ascii_case("snapshot")
+        }
     }
 }
 
@@ -235,5 +255,10 @@ fn extract_stream_ids_from_value(val: &Value) -> Option<HashSet<String>> {
 }
 
 fn is_inactive_publish(publish: Option<&Value>) -> bool {
-    matches!(publish, Some(Value::Null) | Some(Value::Bool(false)))
+    match publish {
+        Some(Value::Null) | Some(Value::Bool(false)) => true,
+        Some(Value::Number(n)) => n.as_u64() == Some(0),
+        Some(Value::Array(arr)) => arr.is_empty(),
+        _ => false,
+    }
 }
