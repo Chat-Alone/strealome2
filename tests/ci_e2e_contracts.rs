@@ -1307,3 +1307,20 @@ fn test_deploy_scripts_and_runtime_hygiene() {
         assert!(repo_path(rel).is_file(), "missing deploy file {rel}");
     }
 }
+
+#[test]
+fn test_dockerfile_cleans_stub_via_cargo_and_smoke_checks_binary() {
+    let dockerfile = read_repo_file("Dockerfile");
+    assert!(
+        dockerfile.contains("cargo clean --release -p strealome"),
+        "Dockerfile must use `cargo clean --release -p strealome` instead of brittle manual target/release/deps rm (Cargo 1.100+ stores artifacts in target/release/build/<pkg>/)"
+    );
+    assert!(
+        !dockerfile.contains("target/release/.fingerprint"),
+        "Dockerfile must not rely on legacy target/release/.fingerprint cleanup paths"
+    );
+    assert!(
+        dockerfile.contains("./strealome --help") && dockerfile.contains("--jwt-secret"),
+        "Dockerfile final stage must smoke-check `./strealome --help` for `--jwt-secret` so a dummy stub binary cannot be published"
+    );
+}

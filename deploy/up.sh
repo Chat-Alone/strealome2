@@ -211,6 +211,7 @@ done
 
 if [[ "${LIVE777_OK}" -ne 1 ]]; then
   echo "ERROR: live777 failed health check at ${LIVEION_URL}/api/streams/" >&2
+  docker compose "${COMPOSE_ARGS[@]}" ps -a >&2 || true
   docker compose "${COMPOSE_ARGS[@]}" logs --tail=40 live777 >&2 || true
   exit 1
 fi
@@ -228,6 +229,7 @@ done
 
 if [[ "${APP_OK}" -ne 1 ]]; then
   echo "ERROR: strealome failed health check at http://${HEALTH_BIND}/" >&2
+  docker compose "${COMPOSE_ARGS[@]}" ps -a >&2 || true
   docker compose "${COMPOSE_ARGS[@]}" logs --tail=40 strealome >&2 || true
   exit 1
 fi

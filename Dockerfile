@@ -8,7 +8,8 @@ RUN mkdir -p src && \
     echo "fn main() {}" > src/main.rs && \
     touch src/lib.rs && \
     cargo build --release && \
-    rm -rf src target/release/strealome* target/release/deps/strealome* target/release/deps/libstrealome* target/release/.fingerprint/strealome*
+    cargo clean --release -p strealome && \
+    rm -rf src
 
 COPY src ./src
 
@@ -24,7 +25,8 @@ WORKDIR /usr/local/bin
 
 COPY --from=builder /usr/src/strealome/target/release/strealome .
 COPY frontend ./frontend
-RUN mkdir -p /usr/local/bin/res
+RUN mkdir -p /usr/local/bin/res && \
+    ./strealome --help | grep -q -- "--jwt-secret"
 
 EXPOSE 56657
 
