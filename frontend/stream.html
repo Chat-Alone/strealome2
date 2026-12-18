@@ -29,8 +29,6 @@
             }
         }
     </script>
-    <script src="https://code.jquery.com/jquery-3.6.4.min.js"></script>
-    <script src="/public/srs.sdk.js"></script>
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Mono:wght@400;700&display=swap"
         rel="stylesheet">
@@ -114,45 +112,45 @@
                 height: calc(100dvh - var(--header-height, 60px) - var(--footer-height, 40px));
                 min-height: 0;
             }
-            
+
             .mobile-editing header > div:first-child > *:not(#roomNameContainer):not(.room-name-editor) {
                 display: none !important;
             }
-            
+
             .mobile-editing header > div:last-child {
                 display: none !important;
             }
-            
+
             .mobile-editing .room-name-editor {
                 width: 100%;
                 max-width: calc(100vw - 2rem);
             }
-            
+
             .mobile-editing .room-name-editor input {
                 flex: 1;
                 min-width: 0;
                 max-width: calc(100vw - 8rem);
             }
-            
+
             .mobile-editing .room-name-editor button {
                 padding: 0.5rem !important;
                 min-width: 2.5rem;
                 white-space: nowrap;
             }
-            
+
             .mobile-editing .room-name-editor button .button-text {
                 display: none;
             }
-            
+
             .mobile-editing .room-name-editor button i {
                 margin: 0 !important;
             }
-            
+
             .stream-container {
                 height: 40vh !important;
                 min-height: 200px;
             }
-            
+
             .chat-panel {
                 height: calc(60vh - var(--header-height, 60px) - var(--footer-height, 40px)) !important;
                 min-height: 200px;
@@ -261,18 +259,6 @@
             animation: fadeIn 0.3s ease;
         }
 
-        @keyframes fadeIn {
-            from {
-                opacity: 0;
-                transform: translateY(10px);
-            }
-
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
-        }
-
         .tooltip {
             position: absolute;
             background: var(--secondary-bg);
@@ -303,7 +289,7 @@
         }
 
         .offline-stream.stream-container {
-            background-color: transparent;
+            background-color: #0b0d12;
         }
 
         .stream-video {
@@ -315,6 +301,10 @@
 
         .offline-stream .stream-video {
             opacity: 0;
+        }
+
+        .mirror-video {
+            transform: scaleX(-1);
         }
 
         .toast-notification {
@@ -348,40 +338,21 @@
             font-size: 18px;
         }
 
-        .toast-notification .close-btn {
-            margin-left: 10px;
-            background: none;
-            border: none;
-            color: white;
-            cursor: pointer;
-            font-size: 16px;
-            opacity: 0.7;
-        }
-
-        .toast-notification .close-btn:hover {
-            opacity: 1;
-        }
-
-        ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
-        }
-
         .offline-overlay {
             position: absolute;
             top: 0;
             left: 0;
             width: 100%;
             height: 100%;
-            display: flex;
             align-items: center;
             justify-content: center;
             flex-direction: column;
-            background-color: rgba(0, 0, 0, 0.7);
+            background-color: rgba(0, 0, 0, 0.55);
             z-index: 5;
             color: white;
             text-align: center;
             display: none;
+            padding: 1.5rem;
         }
 
         .offline-overlay.active {
@@ -389,7 +360,7 @@
         }
 
         .modal-animate-in {
-            animation: fadeIn 0.3s ease-out;
+            animation: fadeIn 0.25s ease-out;
         }
 
         .modal-animate-out {
@@ -408,7 +379,7 @@
             justify-content: center;
             color: #666;
             background-color: #111;
-            z-index: 4;
+            z-index: 15;
         }
 
         .loading-spinner {
@@ -434,7 +405,7 @@
         @keyframes fadeIn {
             from {
                 opacity: 0;
-                transform: scale(0.95);
+                transform: scale(0.96);
             }
 
             to {
@@ -451,7 +422,7 @@
 
             to {
                 opacity: 0;
-                transform: scale(0.95);
+                transform: scale(0.96);
             }
         }
 
@@ -462,6 +433,7 @@
         input[type="text"]:focus,
         input[type="password"]:focus,
         input[type="range"]:focus,
+        select:focus,
         textarea:focus {
             border-color: var(--focus-ring);
             box-shadow: 0 0 0 3px var(--focus-shadow);
@@ -554,6 +526,8 @@
             transition: all 0.15s ease-in-out;
             flex-shrink: 0;
             position: relative;
+            margin-left: 10px;
+            font-size: 16px;
         }
 
         .toast-notification .close-btn:hover {
@@ -707,34 +681,13 @@
             bottom: -3px;
         }
 
-        .copyable-text {
-            cursor: pointer;
-            padding: 2px 6px;
-            margin-left: 4px;
-            background-color: var(--secondary-bg);
-            border-radius: 4px;
-            border-bottom: 1px dotted var(--text-secondary);
-            font-family: 'Space Mono', monospace;
-            transition: all 0.2s ease;
-            display: inline-block;
-        }
-
-        .copyable-text:hover {
-            background-color: var(--hover-bg);
-            border-color: var(--accent-color);
-            color: var(--accent-color);
-        }
-
-        #tutorialModalPanel {
+        #broadcastModalPanel {
             will-change: transform;
-            /* 优化动画性能 */
         }
 
-        #tutorialModalPanel main {
+        #broadcastModalPanel main {
             will-change: scroll-position;
-            /* 优化滚动性能 */
             contain: layout style;
-            /* 隔离内容，防止重绘影响外部 */
         }
 
         .copy-block {
@@ -761,6 +714,26 @@
         .copy-block:hover .copy-icon {
             color: var(--accent-color);
             transform: scale(1.1);
+        }
+
+        .broadcast-option-active {
+            border-color: var(--accent-color) !important;
+            background-color: rgba(59, 130, 246, 0.1) !important;
+            color: var(--text-primary) !important;
+        }
+
+        .transport-pill-active {
+            background-color: var(--accent-color) !important;
+            border-color: var(--accent-color) !important;
+            color: #ffffff !important;
+        }
+
+        details#advancedSettingsDetails > summary::-webkit-details-marker {
+            display: none;
+        }
+
+        details#advancedSettingsDetails[open] .details-chevron {
+            transform: rotate(180deg);
         }
 
         @media (prefers-contrast: high) {
@@ -830,12 +803,12 @@
     <header
         class="flex items-center justify-between px-2 sm:px-4 py-2 border-b border-solid border-[var(--border-color)] bg-[var(--primary-bg)]"
         style="height: var(--header-height); min-height: var(--header-height);">
-        <div class="flex items-center">
-            <h1 class="text-lg sm:text-xl font-semibold mr-1">
+        <div class="flex items-center min-w-0">
+            <h1 class="text-lg sm:text-xl font-semibold mr-1 whitespace-nowrap">
                 <span>Stream</span>
                 <span class="hidden xs:inline"> Alone</span>
             </h1>
-            <span
+            <span id="headerLiveBadge"
                 class="ml-2 bg-red-600 text-white px-1.5 py-0.5 rounded text-xs font-bold flex items-center whitespace-nowrap hidden sm:flex">
                 <span class="w-2 h-2 bg-white rounded-full inline-block animate-pulse mr-1"></span>LIVE
             </span>
@@ -844,7 +817,7 @@
             </span>
         </div>
 
-        <div class="flex items-center gap-1 sm:gap-4">
+        <div class="flex items-center gap-1 sm:gap-3 flex-shrink-0">
             <div class="flex items-center overflow-hidden">
                 <span class="mr-1 sm:mr-2 text-xs sm:text-sm text-[var(--text-secondary)] flex items-center">
                     <i class="fas fa-user mr-0.5 sm:mr-1"></i>
@@ -857,9 +830,15 @@
                 </button>
             </div>
 
-            <button id="tutorialBtn" tabindex="0" aria-label="查看推流教程"
-                class="hidden sm:flex text-xs sm:text-sm whitespace-nowrap px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors items-center gap-1">
-                <i class="fas fa-info-circle text-[var(--icon-color)]" aria-hidden="true"></i><span>教程</span>
+            <!-- Host-only broadcast action buttons -->
+            <button id="broadcastBtn" type="button" tabindex="0" aria-label="开始直播或打开直播设置"
+                class="hidden text-xs sm:text-sm whitespace-nowrap px-2.5 py-1 rounded bg-[var(--accent-color)] hover:bg-blue-600 text-white font-medium transition-colors items-center gap-1.5 inline-flex">
+                <i class="fas fa-broadcast-tower" aria-hidden="true"></i><span>开始直播</span>
+            </button>
+
+            <button id="stopLiveHeaderBtn" type="button" tabindex="0" aria-label="结束直播"
+                class="hidden text-xs sm:text-sm whitespace-nowrap px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-medium transition-colors items-center gap-1.5 inline-flex">
+                <i class="fas fa-stop-circle" aria-hidden="true"></i><span>结束直播</span>
             </button>
 
             <div id="emojiSelectorContainer" class="relative">
@@ -869,7 +848,7 @@
                     <i class="far fa-smile text-[var(--icon-color)]"></i>
                 </button>
                 <div id="emojiSelectorDropdown"
-                    class="hidden absolute right-0 mt-2 w-40 bg-[var(--primary-bg)] border border-[var(--border-color)] rounded-md shadow-lg z-10 origin-top-right ring-1 ring-black ring-opacity-5 focus:outline-none"
+                    class="hidden absolute right-0 mt-2 w-40 bg-[var(--primary-bg)] border border-[var(--border-color)] rounded-md shadow-lg z-30 origin-top-right ring-1 ring-black ring-opacity-5 focus:outline-none"
                     role="menu" aria-orientation="vertical" aria-labelledby="emojiSelectorBtn">
                     <div class="py-1" role="none">
                         <a href="#"
@@ -899,15 +878,136 @@
                 <p class="text-base">加载直播中...</p>
             </div>
 
+            <!-- Cover backdrop displayed behind offline overlay or OBS stage card -->
+            <div id="offlineCoverBackdrop" class="hidden absolute inset-0 z-[3] overflow-hidden pointer-events-none">
+                <img id="offlineCoverImg" alt="房间封面" class="w-full h-full object-cover blur-sm scale-105 opacity-45" />
+                <div class="absolute inset-0 bg-black/55"></div>
+            </div>
+
             <div id="streamPlayer" class="stream-video"></div>
 
+            <!-- Browser host local muted preview indicator -->
+            <div id="localPreviewTag"
+                class="hidden absolute top-4 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-black/65 backdrop-blur-sm text-white/90 text-xs flex items-center gap-1.5 border border-white/15 pointer-events-none">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span>本地静音预览中（零回流带宽）</span>
+            </div>
+
             <div id="offlineOverlay" class="offline-overlay">
-                <i class="fas fa-video-slash text-5xl mb-4"></i>
-                <h2 class="text-2xl font-bold mb-2">当前无人直播</h2>
+                <i class="fas fa-video-slash text-5xl mb-3 text-white/80"></i>
+                <h2 class="text-2xl font-bold mb-1">当前无人直播</h2>
+                <p id="offlineRoomTitle" class="text-sm text-white/75 mb-4 max-w-md truncate"></p>
+                <button id="offlineStartLiveBtn" type="button" tabindex="0"
+                    class="hidden px-5 py-2.5 rounded-lg bg-[var(--accent-color)] hover:bg-blue-600 text-white text-sm font-medium transition-colors inline-flex items-center gap-2 shadow-lg">
+                    <i class="fas fa-broadcast-tower" aria-hidden="true"></i>
+                    <span>开始直播</span>
+                </button>
+            </div>
+
+            <!-- OBS host stage card (avoids automatic remote WHEP pullback) -->
+            <div id="obsStageCard"
+                class="hidden absolute inset-0 z-[6] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+                <div class="w-full max-w-md rounded-xl bg-neutral-900/90 border border-white/15 p-5 text-white shadow-2xl space-y-4">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></span>
+                            <span class="font-semibold text-base">OBS 外部推流中</span>
+                        </div>
+                        <span class="text-xs px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-400/30 font-geist-mono">
+                            SFU (OBS)
+                        </span>
+                    </div>
+                    <p id="obsStageHint" class="text-xs text-gray-300 leading-relaxed">
+                        为节省跨区回程带宽，房主端默认不自动回拉 WHEP 画面；刷新或关闭页面均不会中断 OBS 推流。
+                    </p>
+                    <div class="flex flex-wrap items-center gap-2.5 pt-1">
+                        <button id="obsPreviewToggleBtn" type="button"
+                            class="flex-1 min-w-[140px] px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-medium transition-colors flex items-center justify-center gap-2 border border-white/15">
+                            <i class="fas fa-eye" aria-hidden="true"></i>
+                            <span>拉流预览（静音）</span>
+                        </button>
+                        <button id="obsForceStopBtn" type="button"
+                            class="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-medium transition-colors flex items-center justify-center gap-1.5">
+                            <i class="fas fa-stop-circle" aria-hidden="true"></i>
+                            <span>强制结束推流</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Top-left live status capsule & click-to-toggle diagnostic popover -->
+            <div class="absolute top-4 left-4 z-20">
+                <button id="liveStatusCapsule" type="button" aria-expanded="false" aria-controls="statsPopover"
+                    class="hidden px-3 py-1.5 bg-black/60 hover:bg-black/75 backdrop-blur-sm text-white rounded-full text-xs sm:text-sm flex items-center gap-2 border border-white/15 transition-colors">
+                    <span id="liveCapsuleDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span id="liveCapsuleMode" class="font-semibold">P2P</span>
+                    <span class="opacity-50">·</span>
+                    <span id="liveCapsuleBitrate" class="font-geist-mono">--</span>
+                    <i class="fas fa-chevron-down text-[10px] opacity-75" aria-hidden="true"></i>
+                </button>
+
+                <div id="statsPopover"
+                    class="hidden absolute top-full left-0 mt-2 w-64 p-3 rounded-lg bg-neutral-900/95 backdrop-blur-md text-white text-xs border border-white/15 shadow-2xl space-y-1.5 z-30">
+                    <div class="flex items-center justify-between pb-1.5 mb-1 border-b border-white/10">
+                        <span class="font-semibold text-white/90">传输诊断</span>
+                        <span id="statSource" class="text-[11px] px-1.5 py-0.5 rounded bg-white/10 text-gray-200">--</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-400">传输路径</span>
+                        <span id="statPath" class="font-geist-mono text-white">--</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-400">编码器</span>
+                        <span id="statCodec" class="font-geist-mono text-white">--</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-400">分辨率 / 帧率</span>
+                        <span id="statResolution" class="font-geist-mono text-white">--</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-400">码率</span>
+                        <span id="statBitrate" class="font-geist-mono text-white">--</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-400">RTT / 丢包</span>
+                        <span id="statRtt" class="font-geist-mono text-white">--</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Host live control bar (seamless source switch, mic mute, live bitrate, settings) -->
+            <div id="hostLiveBar"
+                class="hidden absolute bottom-14 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-black/75 backdrop-blur-md border border-white/15 text-white text-xs">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <button id="liveSwitchSourceBtn" type="button"
+                        class="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 text-white transition-colors inline-flex items-center gap-1.5">
+                        <i class="fas fa-exchange-alt" aria-hidden="true"></i>
+                        <span>切换画面</span>
+                    </button>
+                    <button id="liveMicMuteBtn" type="button"
+                        class="px-2.5 py-1.5 rounded bg-white/10 hover:bg-white/20 text-white transition-colors inline-flex items-center gap-1.5">
+                        <i class="fas fa-microphone" aria-hidden="true"></i>
+                        <span>麦克风静音</span>
+                    </button>
+                </div>
+
+                <div class="flex items-center gap-3 flex-wrap">
+                    <label for="liveBitrateSlider" class="flex items-center gap-2">
+                        <span class="text-gray-300">码率</span>
+                        <input id="liveBitrateSlider" type="range" min="1500" max="15000" step="500" value="4000"
+                            class="w-24 sm:w-28 accent-blue-500 cursor-pointer" />
+                        <span id="liveBitrateValue" class="font-geist-mono w-16 text-right">4.0 Mbps</span>
+                    </label>
+                    <button id="liveOpenSettingsBtn" type="button"
+                        class="px-2.5 py-1.5 rounded bg-[var(--accent-color)] hover:bg-blue-600 text-white transition-colors inline-flex items-center gap-1.5">
+                        <i class="fas fa-sliders-h" aria-hidden="true"></i>
+                        <span>直播设置</span>
+                    </button>
+                </div>
             </div>
 
             <div
-                class="live-controls absolute bottom-0 left-0 right-0 px-4 py-3 bg-gradient-to-t from-black/80 to-transparent flex items-center justify-between">
+                class="live-controls absolute bottom-0 left-0 right-0 px-4 py-3 bg-gradient-to-t from-black/80 to-transparent flex items-center justify-between z-20">
                 <div class="flex items-center gap-3">
                     <button id="muteBtn" tabindex="0" aria-label="切换静音状态"
                         class="tooltip-container w-8 h-8 flex items-center justify-center rounded-full hover:bg-white/20 transition-colors">
@@ -943,14 +1043,14 @@
             </div>
 
             <div
-                class="absolute top-4 right-4 px-3 py-1.5 bg-black/50 backdrop-blur-sm text-white rounded-full text-sm flex items-center">
+                class="absolute top-4 right-4 z-20 px-3 py-1.5 bg-black/50 backdrop-blur-sm text-white rounded-full text-sm flex items-center">
                 <i class="fas fa-eye mr-2"></i>
-                <span id="viewerCount">1,245</span>
+                <span id="viewerCount">0</span>
             </div>
         </div>
 
         <div
-            class="flex-1 h-[67vh] md:h-auto md:max-w-sm border-l border-solid border-[var(--border-color)] flex flex-col bg-[var(--primary-bg)]">
+            class="chat-panel flex-1 h-[67vh] md:h-auto md:max-w-sm border-l border-solid border-[var(--border-color)] flex flex-col bg-[var(--primary-bg)]">
             <div class="flex border-b border-solid border-[var(--border-color)]">
                 <button id="chatTab" tabindex="0" aria-label="切换到聊天选项卡" aria-selected="true" role="tab"
                     class="tab-active flex-1 py-3 text-center font-medium">
@@ -993,81 +1093,397 @@
         </div>
     </div>
 
-    <div id="tutorialModal"
-        class="fixed inset-0 z-[1001] flex items-start sm:items-center justify-center bg-black/60 backdrop-blur-sm p-4 hidden">
-        <div id="tutorialModalPanel"
-            class="bg-[var(--primary-bg)] rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overscroll-contain">
-            <header class="flex items-center justify-between p-4 border-b border-[var(--border-color)] flex-shrink-0">
-                <h2 class="text-lg font-semibold text-[var(--text-primary)]">推流设置指南 (OBS)</h2>
-                <button id="closeTutorialModal" aria-label="关闭教程"
-                    class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-[var(--hover-bg)] text-[var(--text-secondary)] transition-colors">
-                    <i class="fas fa-times"></i>
+    <!-- Two-column Broadcast Modal (Browser Live + OBS WHIP) -->
+    <div id="broadcastModal" role="dialog" aria-modal="true" aria-labelledby="broadcastModalTitle"
+        class="fixed inset-0 z-[1001] flex items-start sm:items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4 hidden">
+        <div id="broadcastModalPanel"
+            class="bg-[var(--primary-bg)] border border-[var(--border-color)] rounded-xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overscroll-contain overflow-hidden">
+            <header class="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-[var(--border-color)] flex-shrink-0 gap-4">
+                <div class="flex items-center gap-4 flex-wrap">
+                    <h2 id="broadcastModalTitle" class="text-base sm:text-lg font-semibold text-[var(--text-primary)]">
+                        开播控制台
+                    </h2>
+                    <div class="flex items-center border border-[var(--border-color)] rounded-lg overflow-hidden bg-[var(--secondary-bg)]" role="tablist">
+                        <button id="tabBrowserLive" type="button" role="tab" aria-selected="true" data-tab="browser"
+                            class="tab-active px-3 py-1.5 text-xs sm:text-sm font-medium transition-colors">
+                            <i class="fas fa-desktop mr-1.5" aria-hidden="true"></i>浏览器开播
+                        </button>
+                        <button id="tabObsWhip" type="button" role="tab" aria-selected="false" data-tab="obs"
+                            class="px-3 py-1.5 text-xs sm:text-sm font-medium text-[var(--text-secondary)] transition-colors">
+                            <i class="fas fa-video mr-1.5" aria-hidden="true"></i>OBS / 外部推流
+                        </button>
+                    </div>
+                </div>
+                <button id="closeBroadcastModal" type="button" aria-label="关闭开播面板"
+                    class="w-8 h-8 flex items-center justify-center rounded-full hover:bg-[var(--hover-bg)] text-[var(--text-secondary)] transition-colors flex-shrink-0">
+                    <i class="fas fa-times" aria-hidden="true"></i>
                 </button>
             </header>
-            <main class="flex-1 p-6 overflow-y-auto space-y-6">
-                <section class="border border-[var(--border-color)] rounded-lg p-4">
-                    <h3 class="text-md font-semibold text-[var(--text-primary)] mb-4">1. 推流信息</h3>
-                    <div class="grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-x-4 gap-y-3 items-center">
-                        <label class="text-sm font-medium text-[var(--text-secondary)] sm:text-right">服务器 URL</label>
-                        <div id="serverUrl" data-copy="" class="copy-block">
-                            <span
-                                class="font-geist-mono text-[var(--text-primary)] truncate"></span>
-                            <i class="fas fa-copy copy-icon"></i>
+
+            <main class="flex-1 p-4 sm:p-6 overflow-y-auto space-y-5">
+                <!-- Unified Title & Cover editor shared across Browser & OBS tabs -->
+                <section class="border border-[var(--border-color)] rounded-lg p-3.5 sm:p-4 bg-[var(--secondary-bg)]">
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                        <div class="lg:col-span-6 space-y-2">
+                            <label for="broadcastTitleInput" class="block text-xs font-medium text-[var(--text-secondary)]">
+                                直播标题（与房间名实时同步）
+                            </label>
+                            <div class="flex items-center gap-2">
+                                <input id="broadcastTitleInput" type="text" maxlength="50" placeholder="输入直播标题..."
+                                    class="flex-1 px-3 py-2 text-sm rounded-lg border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)]" />
+                                <button id="saveBroadcastTitleBtn" type="button"
+                                    class="px-3 py-2 text-xs sm:text-sm rounded-lg border border-[var(--border-color)] bg-[var(--primary-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] transition-colors whitespace-nowrap">
+                                    保存标题
+                                </button>
+                            </div>
                         </div>
-                        <label class="text-sm font-medium text-[var(--text-secondary)] sm:text-right">推流码 (Stream
-                            Key)</label>
-                        <div id="streamKey" data-copy="" class="copy-block">
-                            <span class="font-geist-mono text-[var(--text-primary)]">[房间号]</span>
-                            <i class="fas fa-copy copy-icon"></i>
+
+                        <div class="lg:col-span-6 flex items-center gap-3">
+                            <div id="coverPreviewBox"
+                                class="w-28 aspect-video rounded-md border border-[var(--border-color)] bg-black/80 overflow-hidden flex items-center justify-center flex-shrink-0 text-[11px] text-gray-400 text-center px-1">
+                                <img id="coverPreviewImg" alt="直播封面预览" class="hidden w-full h-full object-cover" />
+                                <span id="coverPreviewPlaceholder">暂无封面</span>
+                            </div>
+                            <div class="flex-1 space-y-1.5 min-w-0">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <input id="coverFileInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" />
+                                    <button id="uploadCoverBtn" type="button"
+                                        class="px-2.5 py-1 text-xs rounded border border-[var(--border-color)] bg-[var(--primary-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] transition-colors inline-flex items-center gap-1">
+                                        <i class="fas fa-upload" aria-hidden="true"></i><span>上传封面</span>
+                                    </button>
+                                    <button id="captureCoverBtn" type="button"
+                                        class="px-2.5 py-1 text-xs rounded border border-[var(--border-color)] bg-[var(--primary-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] transition-colors inline-flex items-center gap-1">
+                                        <i class="fas fa-camera" aria-hidden="true"></i><span>截取此帧作封面</span>
+                                    </button>
+                                    <button id="clearCoverBtn" type="button"
+                                        class="px-2.5 py-1 text-xs rounded border border-[var(--border-color)] bg-[var(--primary-bg)] hover:bg-[var(--hover-bg)] text-red-500 transition-colors inline-flex items-center gap-1">
+                                        <i class="fas fa-trash-alt" aria-hidden="true"></i><span>清除</span>
+                                    </button>
+                                </div>
+                                <p class="text-[11px] text-[var(--text-secondary)]">
+                                    支持面板内 <kbd class="px-1 py-0.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] font-geist-mono">Ctrl+V</kbd> 粘贴截图，自动压缩至 ≤ 1280×720
+                                </p>
+                            </div>
                         </div>
                     </div>
                 </section>
 
-                <section class="border border-[var(--border-color)] rounded-lg p-4">
-                    <h3 class="text-md font-semibold text-[var(--text-primary)] mb-4">2. 输出设置 <code
-                            class="text-xs font-normal bg-[var(--hover-bg)] text-[var(--text-secondary)] px-1.5 py-0.5 rounded-md">设置 > 输出</code>
-                    </h3>
-                    <ul class="list-disc list-outside space-y-2 pl-5 text-[var(--text-secondary)] text-sm">
-                        <li>将 <strong class="font-semibold text-[var(--text-primary)]">输出模式</strong> 设为 <code
-                                class="font-geist-mono">高级</code>.</li>
-                        <li>在 <strong class="font-semibold text-[var(--text-primary)]">直播</strong> 选项卡中:
-                            <ul class="list-['-_'] list-outside space-y-1 pl-6 mt-2">
-                                <li>视频编码器: <code class="font-geist-mono">x264</code></li>
-                                <li>码率控制: <code class="font-geist-mono">CBR</code>, 比特率: <code
-                                        class="font-geist-mono">1500-2500</code> Kbps</li>
-                                <li>关键帧间隔: <code class="font-geist-mono">2</code>s, CPU预设: <code
-                                        class="font-geist-mono">veryfast</code></li>
-                                <li>配置 (Profile): <code class="font-geist-mono">baseline</code>, 微调 (Tune): <code
-                                        class="font-geist-mono">zerolatency</code></li>
-                            </ul>
-                        </li>
-                        <li>在 <strong class="font-semibold text-[var(--text-primary)]">音频</strong> 选项卡中, 将轨道1音频比特率设为
-                            <code class="font-geist-mono">64</code>.
-                        </li>
-                    </ul>
-                </section>
+                <!-- Browser Live Two-Column Tab Panel -->
+                <div id="browserLivePanel" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <!-- Left Column: 16:9 Live Preview & Mic VU Meter -->
+                    <div class="lg:col-span-6 space-y-4">
+                        <div class="border border-[var(--border-color)] rounded-lg overflow-hidden bg-black">
+                            <div id="previewBox" class="relative aspect-video w-full flex items-center justify-center">
+                                <video id="previewVideo" autoplay muted playsinline class="w-full h-full object-contain"></video>
+                                <div id="previewPlaceholder"
+                                    class="absolute inset-0 flex flex-col items-center justify-center text-gray-400 text-xs sm:text-sm p-4 text-center gap-2">
+                                    <i class="fas fa-photo-video text-3xl opacity-60" aria-hidden="true"></i>
+                                    <span>选择摄像头自动预览，或点击下方「先选屏预览」提前确认共享画面</span>
+                                </div>
+                            </div>
 
-                <section class="border border-[var(--border-color)] rounded-lg p-4">
-                    <h3 class="text-md font-semibold text-[var(--text-primary)] mb-4">3. 视频设置 <code
-                            class="text-xs font-normal bg-[var(--hover-bg)] text-[var(--text-secondary)] px-1.5 py-0.5 rounded-md">设置 > 视频</code>
-                    </h3>
-                    <ul class="list-disc list-outside space-y-2 pl-5 text-[var(--text-secondary)] text-sm">
-                        <li>基础与输出分辨率 <strong class="font-semibold text-[var(--text-primary)]">必须相同</strong> (推荐 <code
-                                class="font-geist-mono">1280x720</code>).</li>
-                        <li>常用 FPS (帧率): <code class="font-geist-mono">30</code>.</li>
-                    </ul>
-                </section>
-                <section class="border border-[var(--border-color)] rounded-lg p-4">
-                    <h3 class="text-md font-semibold text-[var(--text-primary)] mb-4">4. (可选) 高级网络设置 <code
-                            class="text-xs font-normal bg-[var(--hover-bg)] text-[var(--text-secondary)] px-1.5 py-0.5 rounded-md">设置 > 高级</code>
-                    </h3>
-                    <ul class="list-disc list-outside space-y-2 pl-5 text-[var(--text-secondary)] text-sm">
-                        <li>在 <strong class="font-semibold text-[var(--text-primary)]">网络</strong> 部分，可以勾选 <strong
-                                class="font-semibold text-[var(--text-primary)]">动态调整码率以应对网络拥塞</strong>。</li>
-                        <li>勾选 <strong class="font-semibold text-[var(--text-primary)]">开启网络优化</strong>。</li>
-                    </ul>
-                </section>
+                            <div class="p-2.5 bg-[var(--secondary-bg)] border-t border-[var(--border-color)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <button id="pickScreenPreviewBtn" type="button"
+                                        class="px-2.5 py-1.5 rounded bg-[var(--primary-bg)] hover:bg-[var(--hover-bg)] border border-[var(--border-color)] text-[var(--text-primary)] transition-colors inline-flex items-center gap-1.5">
+                                        <i class="fas fa-desktop" aria-hidden="true"></i><span>先选屏预览</span>
+                                    </button>
+                                    <button id="repickPreviewBtn" type="button"
+                                        class="hidden px-2.5 py-1.5 rounded bg-[var(--primary-bg)] hover:bg-[var(--hover-bg)] border border-[var(--border-color)] text-[var(--text-primary)] transition-colors inline-flex items-center gap-1.5">
+                                        <i class="fas fa-redo" aria-hidden="true"></i><span>重选画面</span>
+                                    </button>
+                                    <label class="inline-flex items-center gap-1.5 cursor-pointer text-[var(--text-secondary)]">
+                                        <input id="previewMirrorToggle" type="checkbox" class="rounded accent-blue-500" />
+                                        <span>镜像预览</span>
+                                    </label>
+                                </div>
+
+                                <select id="cameraSelect" aria-label="选择摄像头设备"
+                                    class="hidden max-w-[180px] px-2 py-1 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)] text-xs">
+                                    <option value="">默认摄像头</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Mic VU Meter & Local Monitor -->
+                        <div class="border border-[var(--border-color)] rounded-lg p-3.5 bg-[var(--secondary-bg)] space-y-2.5">
+                            <div class="flex items-center justify-between text-xs">
+                                <span class="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                                    <i class="fas fa-microphone-alt text-[var(--accent-color)]" aria-hidden="true"></i>
+                                    <span>麦克风实时电平</span>
+                                </span>
+                                <span id="micVuPeakLabel" class="font-geist-mono text-[var(--text-secondary)]">0%</span>
+                            </div>
+                            <div id="micVuTrack" class="w-full h-2.5 rounded-full bg-[var(--border-color)] overflow-hidden">
+                                <div id="micVuFill" class="h-full w-0 bg-emerald-500 transition-[width] duration-75 rounded-full"></div>
+                            </div>
+                            <div class="flex items-center justify-between pt-0.5 text-xs">
+                                <label for="localMonitorCheckbox" class="inline-flex items-center gap-2 cursor-pointer text-[var(--text-secondary)]">
+                                    <input id="localMonitorCheckbox" type="checkbox" class="rounded accent-blue-500" />
+                                    <span>本地耳返试听（默认关闭，建议戴耳机开启）</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right Column: Source, Scene Presets, Audio Mixer, Collapsible Advanced Settings -->
+                    <div class="lg:col-span-6 space-y-4">
+                        <!-- Source Cards -->
+                        <div class="space-y-2">
+                            <div class="text-xs font-medium text-[var(--text-secondary)]">画面来源</div>
+                            <div class="grid grid-cols-2 gap-3">
+                                <button id="sourceCardScreen" type="button" data-source="screen"
+                                    class="broadcast-option-active text-left p-3 rounded-lg border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] transition-colors space-y-1">
+                                    <div class="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                                        <i class="fas fa-desktop text-[var(--accent-color)]" aria-hidden="true"></i>
+                                        <span>屏幕 / 窗口</span>
+                                    </div>
+                                    <p class="text-[11px] text-[var(--text-secondary)]">共享桌面、游戏或编辑器窗口</p>
+                                </button>
+                                <button id="sourceCardCamera" type="button" data-source="camera"
+                                    class="text-left p-3 rounded-lg border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] transition-colors space-y-1">
+                                    <div class="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                                        <i class="fas fa-video text-[var(--accent-color)]" aria-hidden="true"></i>
+                                        <span>摄像头</span>
+                                    </div>
+                                    <p class="text-[11px] text-[var(--text-secondary)]">直采摄像头并支持本地镜像</p>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 4 Scene Presets -->
+                        <div class="space-y-2">
+                            <div class="text-xs font-medium text-[var(--text-secondary)]">场景预设</div>
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                <button id="presetGameBtn" type="button" data-preset="game"
+                                    class="p-2 rounded-lg border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] text-left transition-colors">
+                                    <div class="text-xs font-semibold text-[var(--text-primary)]">游戏流畅</div>
+                                    <div class="text-[10px] text-[var(--text-secondary)] font-geist-mono">1080p·60fps·6M</div>
+                                </button>
+                                <button id="presetCodeBtn" type="button" data-preset="code"
+                                    class="broadcast-option-active p-2 rounded-lg border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] text-left transition-colors">
+                                    <div class="text-xs font-semibold text-[var(--text-primary)]">开发清晰</div>
+                                    <div class="text-[10px] text-[var(--text-secondary)] font-geist-mono">原生·30fps·4M</div>
+                                </button>
+                                <button id="presetLiteBtn" type="button" data-preset="lite"
+                                    class="p-2 rounded-lg border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] text-left transition-colors">
+                                    <div class="text-xs font-semibold text-[var(--text-primary)]">省流</div>
+                                    <div class="text-[10px] text-[var(--text-secondary)] font-geist-mono">720p·30fps·2M</div>
+                                </button>
+                                <button id="presetCustomBtn" type="button" data-preset="custom"
+                                    class="p-2 rounded-lg border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] text-left transition-colors">
+                                    <div class="text-xs font-semibold text-[var(--text-primary)]">自定义</div>
+                                    <div class="text-[10px] text-[var(--text-secondary)] font-geist-mono">手动调节</div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Audio Mixer -->
+                        <div class="border border-[var(--border-color)] rounded-lg p-3.5 bg-[var(--secondary-bg)] space-y-3">
+                            <div class="text-xs font-medium text-[var(--text-secondary)]">音频混音</div>
+                            <div class="flex items-center justify-between gap-3 text-xs">
+                                <label for="sysAudioCheckbox" class="inline-flex items-center gap-2 cursor-pointer min-w-[96px]">
+                                    <input id="sysAudioCheckbox" type="checkbox" checked class="rounded accent-blue-500" />
+                                    <span class="text-[var(--text-primary)]">系统声音</span>
+                                </label>
+                                <input id="sysGainSlider" type="range" min="0" max="200" step="5" value="100"
+                                    aria-label="系统声音音量" class="flex-1 accent-blue-500 cursor-pointer" />
+                                <span id="sysGainValue" class="font-geist-mono w-10 text-right text-[var(--text-secondary)]">100%</span>
+                            </div>
+
+                            <div class="space-y-2">
+                                <div class="flex items-center justify-between gap-3 text-xs">
+                                    <label for="micAudioCheckbox" class="inline-flex items-center gap-2 cursor-pointer min-w-[96px]">
+                                        <input id="micAudioCheckbox" type="checkbox" checked class="rounded accent-blue-500" />
+                                        <span class="text-[var(--text-primary)]">麦克风</span>
+                                    </label>
+                                    <input id="micGainSlider" type="range" min="0" max="200" step="5" value="100"
+                                        aria-label="麦克风音量" class="flex-1 accent-blue-500 cursor-pointer" />
+                                    <span id="micGainValue" class="font-geist-mono w-10 text-right text-[var(--text-secondary)]">100%</span>
+                                </div>
+                                <select id="micSelect" aria-label="选择麦克风设备"
+                                    class="w-full px-2.5 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)] text-xs">
+                                    <option value="">默认麦克风</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Collapsible Advanced Settings -->
+                        <details id="advancedSettingsDetails" class="border border-[var(--border-color)] rounded-lg bg-[var(--secondary-bg)]">
+                            <summary class="px-3.5 py-2.5 cursor-pointer flex items-center justify-between text-xs font-medium text-[var(--text-primary)] select-none">
+                                <span><i class="fas fa-cogs mr-1.5 text-[var(--accent-color)]" aria-hidden="true"></i>高级编码与传输设置</span>
+                                <i class="fas fa-chevron-down details-chevron text-[var(--text-secondary)] transition-transform" aria-hidden="true"></i>
+                            </summary>
+                            <div class="px-3.5 pb-3.5 pt-2 border-t border-[var(--border-color)] space-y-3 text-xs">
+                                <div class="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label for="advResolutionSelect" class="block text-[var(--text-secondary)] mb-1">分辨率上限</label>
+                                        <select id="advResolutionSelect"
+                                            class="w-full px-2.5 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)]">
+                                            <option value="native">原生分辨率</option>
+                                            <option value="1440p">1440p (2560×1440)</option>
+                                            <option value="1080p" selected>1080p (1920×1080)</option>
+                                            <option value="720p">720p (1280×720)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="advFpsSelect" class="block text-[var(--text-secondary)] mb-1">帧率</label>
+                                        <select id="advFpsSelect"
+                                            class="w-full px-2.5 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)]">
+                                            <option value="60">60 fps</option>
+                                            <option value="30" selected>30 fps</option>
+                                            <option value="24">24 fps</option>
+                                            <option value="15">15 fps</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <div class="flex justify-between mb-1">
+                                        <label for="advBitrateSlider" class="text-[var(--text-secondary)]">最大视频码率</label>
+                                        <span id="advBitrateValue" class="font-geist-mono text-[var(--text-primary)]">4.0 Mbps</span>
+                                    </div>
+                                    <input id="advBitrateSlider" type="range" min="1500" max="15000" step="500" value="4000"
+                                        class="w-full accent-blue-500 cursor-pointer" />
+                                </div>
+
+                                <div class="grid grid-cols-3 gap-2">
+                                    <div>
+                                        <label for="advCodecSelect" class="block text-[var(--text-secondary)] mb-1">优先编码器</label>
+                                        <select id="advCodecSelect"
+                                            class="w-full px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)]">
+                                            <option value="auto" selected>自动</option>
+                                            <option value="H264">H.264</option>
+                                            <option value="VP9">VP9</option>
+                                            <option value="AV1">AV1</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="advHintSelect" class="block text-[var(--text-secondary)] mb-1">弱网退化策略</label>
+                                        <select id="advHintSelect"
+                                            class="w-full px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)]">
+                                            <option value="motion">流畅优先</option>
+                                            <option value="detail" selected>清晰优先</option>
+                                            <option value="balanced">均衡</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="advAudioModeSelect" class="block text-[var(--text-secondary)] mb-1">音频模式</label>
+                                        <select id="advAudioModeSelect"
+                                            class="w-full px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-primary)]">
+                                            <option value="voice" selected>人声降噪</option>
+                                            <option value="music">原声立体声</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="space-y-2 pt-1">
+                                    <div class="text-[var(--text-secondary)]">传输模式</div>
+                                    <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="传输模式">
+                                        <button id="transportAutoBtn" type="button" data-transport="auto"
+                                            class="transport-pill-active px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] font-medium transition-colors">
+                                            智能混合
+                                        </button>
+                                        <button id="transportSfuBtn" type="button" data-transport="sfu"
+                                            class="px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-secondary)] font-medium transition-colors">
+                                            强制 SFU
+                                        </button>
+                                        <button id="transportP2pBtn" type="button" data-transport="p2p"
+                                            class="px-2 py-1.5 rounded border border-[var(--border-color)] bg-[var(--primary-bg)] text-[var(--text-secondary)] font-medium transition-colors">
+                                            仅 P2P
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div id="p2pLimitRow" class="space-y-1">
+                                    <div class="flex justify-between">
+                                        <label for="p2pLimitSlider" class="text-[var(--text-secondary)]">P2P 直连人数上限</label>
+                                        <span id="p2pLimitValue" class="font-geist-mono text-[var(--text-primary)]">3 人</span>
+                                    </div>
+                                    <input id="p2pLimitSlider" type="range" min="1" max="6" step="1" value="3"
+                                        class="w-full accent-blue-500 cursor-pointer" />
+                                    <p id="uploadEstimateText" class="text-[11px] text-[var(--text-secondary)]">
+                                        超过上限或任意观众直连失败时自动无缝切换至 SFU（预计 P2P 上行峰值约 12.0 Mbps）
+                                    </p>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+
+                <!-- OBS / External WHIP Tab Panel -->
+                <div id="obsWhipPanel" class="hidden space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg border border-[var(--border-color)] bg-[var(--secondary-bg)]">
+                        <div class="flex items-center gap-2 text-sm">
+                            <span class="text-[var(--text-secondary)]">当前外部推流状态：</span>
+                            <span id="obsStreamStatusBadge"
+                                class="px-2 py-0.5 rounded-full text-xs font-medium bg-gray-200 dark:bg-neutral-800 text-[var(--text-secondary)]">
+                                未推流
+                            </span>
+                        </div>
+                        <button id="obsForceStopModalBtn" type="button"
+                            class="hidden px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium transition-colors inline-flex items-center gap-1.5">
+                            <i class="fas fa-stop-circle" aria-hidden="true"></i>
+                            <span>强制断开 OBS 推流</span>
+                        </button>
+                    </div>
+
+                    <section class="border border-[var(--border-color)] rounded-lg p-4 space-y-3">
+                        <div class="flex items-center justify-between flex-wrap gap-2">
+                            <h3 class="text-sm font-semibold text-[var(--text-primary)]">1. 专属 WHIP 推流凭证（仅当前房主可用）</h3>
+                            <button id="resetObsTokenBtn" type="button"
+                                class="px-2.5 py-1 rounded border border-[var(--border-color)] bg-[var(--secondary-bg)] hover:bg-[var(--hover-bg)] text-xs text-red-500 font-medium transition-colors inline-flex items-center gap-1.5">
+                                <i class="fas fa-sync-alt" aria-hidden="true"></i>
+                                <span>重置 Token</span>
+                            </button>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-[130px_1fr] gap-x-4 gap-y-3 items-center text-sm">
+                            <label class="text-xs font-medium text-[var(--text-secondary)] sm:text-right">WHIP 服务器 URL</label>
+                            <div id="obsWhipUrlBlock" data-copy="" class="copy-block">
+                                <span id="obsWhipUrlText" class="font-geist-mono text-xs text-[var(--text-primary)] truncate">加载中...</span>
+                                <i class="fas fa-copy copy-icon ml-2 flex-shrink-0"></i>
+                            </div>
+
+                            <label class="text-xs font-medium text-[var(--text-secondary)] sm:text-right">Bearer Token</label>
+                            <div id="obsTokenBlock" data-copy="" class="copy-block">
+                                <span id="obsTokenText" class="font-geist-mono text-xs text-[var(--text-primary)] truncate">加载中...</span>
+                                <i class="fas fa-copy copy-icon ml-2 flex-shrink-0"></i>
+                            </div>
+                        </div>
+                        <p id="obsTokenExpiresText" class="text-[11px] text-[var(--text-secondary)] sm:pl-[146px]">
+                            令牌有效期内可反复推流；重置令牌或转移房主将立即吊销旧凭证。
+                        </p>
+                    </section>
+
+                    <section class="border border-[var(--border-color)] rounded-lg p-4 space-y-2.5">
+                        <h3 class="text-sm font-semibold text-[var(--text-primary)]">2. OBS Studio 30+ 极简配置指南</h3>
+                        <ul class="list-disc list-outside space-y-1.5 pl-5 text-xs sm:text-sm text-[var(--text-secondary)]">
+                            <li>打开 <code class="font-geist-mono px-1 py-0.5 rounded bg-[var(--secondary-bg)]">设置 &gt; 直播</code>，将<strong>服务</strong>选择为 <code class="font-geist-mono">WHIP</code>。</li>
+                            <li>将上方 <strong>WHIP 服务器 URL</strong> 与 <strong>Bearer Token</strong> 填入对应字段。</li>
+                            <li>在 <code class="font-geist-mono px-1 py-0.5 rounded bg-[var(--secondary-bg)]">设置 &gt; 输出</code> 中建议：优先硬件编码（NVENC / QuickSync / VideoToolbox）、<strong>关闭 B 帧</strong>（最大 B 帧设为 <code class="font-geist-mono">0</code>）、关键帧间隔 <code class="font-geist-mono">2s</code>、码率 <code class="font-geist-mono">4000–8000 Kbps</code>。</li>
+                            <li>OBS 推流期间房主身份始终保留，刷新或关闭浏览器页面不会中断直播。</li>
+                        </ul>
+                    </section>
+                </div>
             </main>
+
+            <footer class="flex items-center justify-between px-4 sm:px-6 py-3 border-t border-[var(--border-color)] bg-[var(--secondary-bg)] flex-shrink-0 gap-3">
+                <span id="broadcastFooterStatus" class="text-xs text-[var(--text-secondary)] truncate">
+                    未开播关闭弹窗将自动释放摄像头与麦克风设备
+                </span>
+                <div class="flex items-center gap-2 flex-shrink-0">
+                    <button id="cancelBroadcastModalBtn" type="button"
+                        class="px-3.5 py-2 text-xs sm:text-sm rounded-lg border border-[var(--border-color)] bg-[var(--primary-bg)] hover:bg-[var(--hover-bg)] text-[var(--text-primary)] transition-colors">
+                        取消
+                    </button>
+                    <button id="startBroadcastBtn" type="button"
+                        class="px-4 py-2 text-xs sm:text-sm rounded-lg bg-[var(--accent-color)] hover:bg-blue-600 text-white font-medium transition-colors inline-flex items-center gap-1.5">
+                        <i class="fas fa-broadcast-tower" aria-hidden="true"></i>
+                        <span>开始直播</span>
+                    </button>
+                </div>
+            </footer>
         </div>
     </div>
 
@@ -1077,1590 +1493,7 @@
         Stream Alone 2025 &copy; All rights reserved.
     </footer>
 
-    <script>
-        function initLivePlayer() {
-            const ps = location.pathname.split('/');
-            const roomId = ps[1] === 'share' ? ps[2] : null;
-            if (!roomId) {
-                $('#loadingContainer').hide();
-                $('.stream-container').addClass('offline-stream');
-                $('#offlineOverlay').text('无效房间号').addClass('active');
-                return;
-            }
-            const apiDetect = `/api/v1/streams/?query={"name":"${roomId}"}`;
-            const playUrl = `webrtc://${location.host}/live/${roomId}`;
-            let rtc = null, video = null, hasStream = false, streamTimerInterval = null;
-
-            async function isUp() {
-                try {
-                    const r = await fetch(apiDetect);
-                    if (!r.ok) return false;
-                    const j = await r.json();
-
-                    if (!j.streams || !j.streams.length) {
-                        return false;
-                    }
-
-                    const stream = j.streams.find(s => s.name === roomId);
-                    return !!(stream && stream.publish && stream.publish.active);
-                } catch (e) {
-                    console.error('[isUp] check failed:', e);
-                    return false;
-                }
-            }
-
-            function destroy() {
-                console.log('[DESTROY]');
-                clearInterval(streamTimerInterval);
-                $('#streamDuration').text('00:00:00');
-                if (rtc) { try { rtc.close() } catch (_) { } rtc = null }
-                if (video) { try { video.pause() } catch (_) { } video.remove(); video = null }
-                hasStream = false;
-                $('.stream-container').addClass('offline-stream');
-                $('#offlineOverlay').addClass('active');
-            }
-
-            async function create() {
-                if (rtc) return;
-                console.log('[CREATE]', playUrl);
-                video = document.createElement('video');
-                video.id = 'streamVideo';
-                video.autoplay = true;
-                video.controls = false;
-
-                const lastMutedState = $('#muteBtn i').hasClass('fa-volume-mute');
-                const lastVolume = $('#volumeSlider').val() / 100;
-                video.muted = lastMutedState;
-                video.volume = lastVolume;
-
-                video.playsInline = true;
-                video.style.cssText = 'width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none;';
-                $('#streamPlayer').empty().append(video);
-                
-                video.addEventListener('pause', function(e) {
-                    if (!video.ended) {
-                        video.play().catch(() => {});
-                    }
-                });
-                
-                video.addEventListener('contextmenu', function(e) {
-                    e.preventDefault();
-                });
-
-                rtc = new SrsRtcPlayerAsync();
-                rtc.ontrack = e => {
-                    const stream = e.streams[0];
-                    if (video.srcObject === stream) return;
-                    console.log('[ONTRACK]');
-                    hasStream = true;
-                    $('.stream-container').removeClass('offline-stream');
-                    $('#offlineOverlay').removeClass('active');
-                    video.srcObject = stream;
-                    video.play().catch(() => { });
-
-                    if (video.muted) {
-                        showToast('#muteToast', 8000);
-                    }
-
-                    clearInterval(streamTimerInterval);
-                    streamTimerInterval = setInterval(function () {
-                        if (video && video.readyState > 0 && !video.paused) {
-                            const duration = formatTime(video.currentTime);
-                            $('#streamDuration').text(duration);
-                        }
-                    }, 1000);
-                };
-                rtc.onconnectionstatechange = () => {
-                    if (['failed', 'disconnected', 'closed'].includes(rtc.connectionState)) destroy();
-                };
-                await rtc.play(playUrl, { timeout: 15000 }).then(() => console.log('[PLAY OK]')).catch(e => { console.log('[PLAY ERR]', e); destroy(); });
-            }
-
-            (async () => {
-                $('#loadingContainer').show();
-                if (await isUp()) {
-                    await create();
-                } else {
-                    $('.stream-container').addClass('offline-stream');
-                    $('#offlineOverlay').addClass('active');
-                }
-                $('#loadingContainer').hide();
-
-                setInterval(async () => {
-                    const up = await isUp();
-                    const playing = !!rtc;
-                    console.log(`[TIMER] room:${roomId} up:${up} stream:${hasStream} playing:${playing}`);
-                    if (up && !playing) await create();
-                    if (!up && playing) destroy();
-                    $('.stream-container').toggleClass('offline-stream', !hasStream);
-                    $('#offlineOverlay').toggleClass('active', !hasStream);
-                }, 3000);
-            })();
-        }
-
-        document.addEventListener('DOMContentLoaded', initLivePlayer);
-
-        window.addEventListener('load', () => {
-            if (document.activeElement && document.activeElement !== document.body) {
-                document.activeElement.blur();
-            }
-        });
-
-        window.addEventListener("wheel", (e) => {
-            const isPinching = e.ctrlKey;
-            if (isPinching) e.preventDefault();
-        }, { passive: false });
-
-        function showToast(selector, duration = 5000) {
-            const toast = $(selector);
-            toast.addClass('show');
-
-            const closeBtn = toast.find('.close-btn');
-
-            if (duration !== -1) {
-                setTimeout(() => hideToast(selector), duration);
-            }
-
-            closeBtn.on('click', () => hideToast(selector));
-        }
-
-        function hideToast(selector) {
-            $(selector).removeClass('show');
-        }
-
-        function showErrorToast(message, duration = 5000) {
-            $('#errorMessage').text(message);
-            showToast('#errorToast', duration);
-        }
-
-        function showWarningToast(message, duration = 5000) {
-            $('#warningMessage').text(message);
-            showToast('#warningToast', duration);
-        }
-
-        function showSuccessToast(message, duration = 3000) {
-            $('#successMessage').text(message);
-            showToast('#successToast', duration);
-        }
-
-        function formatTime(seconds) {
-            const h = Math.floor(seconds / 3600);
-            const m = Math.floor((seconds % 3600) / 60);
-            const s = Math.floor(seconds % 60);
-            return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-        }
-
-        let unreadCount = 0;
-        function updateChatBadge() {
-            const badge = $('#chatBadge');
-            if (unreadCount > 0) {
-                badge.text(unreadCount > 99 ? '99+' : unreadCount).removeClass('hidden');
-            } else {
-                badge.addClass('hidden');
-            }
-        }
-
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) {
-                unreadCount = 0;
-                updateChatBadge();
-            }
-        });
-
-        $(document).ready(function () {
-            let ws = null;
-            let currentRoomId = null;
-            let cachedUsers = new Map();
-            let hostUserId = null;
-            let currentLoggedInUserId = null;
-
-            const HEARTBEAT_INTERVAL = 30000;
-            const PONG_TIMEOUT = 10000;
-            let heartbeatIntervalId = null;
-            let pongTimeoutId = null;
-            let pingMessageIdCounter = 0;
-            let pingSequenceNumberCounter = 0;
-
-            const tutorialModal = $('#tutorialModal');
-            const tutorialModalPanel = $('#tutorialModalPanel');
-            const tutorialBtn = $('#tutorialBtn');
-            const closeTutorialModalBtn = $('#closeTutorialModal');
-
-            const emojiSelectorBtn = $('#emojiSelectorBtn');
-            const emojiSelectorDropdown = $('#emojiSelectorDropdown');
-            const emojiSelectorContainer = $('#emojiSelectorContainer');
-            const FONT_STACKS = {
-                system: 'apple color emoji, segoe ui emoji, segoe ui symbol, noto color emoji',
-                twemoji: '"Twemoji"',
-                noto: '"Noto Color Emoji"'
-            };
-
-            function notifyNewIncomingMessage(senderId) {
-                //if (senderId === currentLoggedInUserId) return;
-                const chatHidden = $('#chatContainer').css('display') === 'none';
-                if (chatHidden) {
-                    unreadCount++;
-                    updateChatBadge();
-                }
-            }
-
-            function setEmojiStyle(style) {
-                if (FONT_STACKS[style]) {
-                    document.documentElement.style.setProperty('--emoji-font', FONT_STACKS[style]);
-                    localStorage.setItem('emojiStyle', style);
-                    emojiSelectorDropdown.find('.emoji-option').removeClass('font-bold text-[var(--accent-color)]');
-                    emojiSelectorDropdown.find(`.emoji-option[data-style="${style}"]`).addClass('font-bold text-[var(--accent-color)]');
-                }
-            }
-
-            const savedStyle = localStorage.getItem('emojiStyle') || 'noto';
-            setEmojiStyle(savedStyle);
-
-            emojiSelectorBtn.on('click', (e) => {
-                e.stopPropagation();
-                const isExpanded = emojiSelectorBtn.attr('aria-expanded') === 'true';
-                emojiSelectorDropdown.toggleClass('hidden');
-                emojiSelectorBtn.attr('aria-expanded', !isExpanded);
-            });
-
-            $('.emoji-option').on('click', function (e) {
-                e.preventDefault();
-                const style = $(this).data('style');
-                setEmojiStyle(style);
-                emojiSelectorDropdown.addClass('hidden');
-                emojiSelectorBtn.attr('aria-expanded', 'false');
-            });
-
-            $(document).on('click', (e) => {
-                if (!emojiSelectorContainer.is(e.target) && emojiSelectorContainer.has(e.target).length === 0) {
-                    emojiSelectorDropdown.addClass('hidden');
-                    emojiSelectorBtn.attr('aria-expanded', 'false');
-                }
-            });
-
-            $(document).on('keydown', (e) => {
-                if (e.key === 'Escape' && !emojiSelectorDropdown.hasClass('hidden')) {
-                    emojiSelectorDropdown.addClass('hidden');
-                    emojiSelectorBtn.attr('aria-expanded', 'false').focus();
-                }
-            });
-
-            function getRoomIdForTutorial() {
-                const pathParts = window.location.pathname.split('/');
-                if (pathParts.length >= 3 && pathParts[1] === 'share') {
-                    return pathParts[2];
-                }
-                return null;
-            }
-
-            function openTutorialModal() {
-                const roomId = getRoomIdForTutorial();
-                
-                const hostname = window.location.hostname;
-                const serverUrl = `rtmp://${hostname}/live`;
-                const serverUrlEl = $('#serverUrl');
-                serverUrlEl.find('span').text(serverUrl);
-                serverUrlEl.attr('data-copy', serverUrl);
-                
-                const streamKeyEl = $('#streamKey');
-                if (roomId) {
-                    streamKeyEl.find('span').text(roomId);
-                    streamKeyEl.attr('data-copy', roomId);
-                } else {
-                    streamKeyEl.find('span').text('无效房间号');
-                    streamKeyEl.removeAttr('data-copy');
-                }
-
-                tutorialModal.removeClass('hidden');
-                tutorialModalPanel.removeClass('modal-animate-out').addClass('modal-animate-in');
-                $('body').addClass('overflow-hidden');
-                closeTutorialModalBtn.focus();
-            }
-
-            function closeTutorialModal() {
-                tutorialModalPanel.removeClass('modal-animate-in').addClass('modal-animate-out');
-                tutorialModalPanel.one('animationend', function () {
-                    tutorialModal.addClass('hidden');
-                    $('body').removeClass('overflow-hidden');
-                });
-            }
-
-            tutorialBtn.on('click', openTutorialModal);
-            closeTutorialModalBtn.on('click', closeTutorialModal);
-
-            tutorialModal.on('click', function (e) {
-                if (e.target === this) {
-                    closeTutorialModal();
-                }
-            });
-
-            $(document).on('keydown', function (e) {
-                if (e.key === 'Escape' && !tutorialModal.hasClass('hidden')) {
-                    closeTutorialModal();
-                }
-            });
-
-            $(document).on('click', '[data-copy]', function () {
-                const textToCopy = $(this).attr('data-copy');
-                if (!textToCopy) {
-                    showWarningToast('没有可复制的内容');
-                    return;
-                }
-
-                if (navigator.clipboard) {
-                    const el = $(this);
-                    navigator.clipboard.writeText(textToCopy).then(() => {
-                        showSuccessToast('已复制到剪贴板');
-                        const icon = el.find('.copy-icon');
-                        if (icon.length) {
-                            const originalIcon = 'fa-copy';
-                            icon.removeClass(originalIcon).addClass('fa-check text-green-500');
-                            setTimeout(() => {
-                                icon.removeClass('fa-check text-green-500').addClass(originalIcon);
-                            }, 2000);
-                        }
-                    }).catch(err => {
-                        showErrorToast('复制失败: ' + err);
-                    });
-                } else {
-                    showErrorToast('您的浏览器不支持自动复制功能。');
-                }
-            });
-
-            function getRoomIdFromUrl() {
-                const pathParts = window.location.pathname.split('/');
-                if (pathParts.length >= 3 && pathParts[1] === 'share') {
-                    return pathParts[2];
-                }
-                console.warn('无法从URL中获取房间ID:', window.location.pathname);
-                showErrorToast('无法获取房间ID。');
-                return null;
-            }
-
-            async function fetchWebSocketToken() {
-                try {
-                    const response = await fetch('/chat/gateway', {
-                        method: 'GET',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json'
-                        }
-                    });
-
-                    if (!response.ok) {
-                        let errorMsg = `获取WebSocket令牌失败: HTTP ${response.status}`;
-                        try {
-                            const errorData = await response.json();
-                            errorMsg += ` - ${errorData.message || errorData.error || '未知错误'}`;
-                        } catch (e) {/* 忽略解析错误 */ }
-                        console.error(errorMsg);
-                        showErrorToast(errorMsg);
-                        return null;
-                    }
-
-                    const data = await response.json();
-
-                    if (data && data.success && data.payload && data.payload.gateway_token) {
-                        return data.payload.gateway_token;
-                    } else {
-                        console.error('获取WebSocket令牌失败:', data);
-                        showErrorToast('无法获取WebSocket令牌。');
-                        return null;
-                    }
-                } catch (error) {
-                    console.error('获取WebSocket令牌时出错:', error);
-                    showErrorToast('无法获取WebSocket令牌。');
-                    return null;
-                }
-            }
-
-            async function fetchRoomDetailAndHostId() {
-                if (!currentRoomId) {
-                    console.error('无法获取房间ID，无法获取房间详情。');
-                    return false;
-                }
-
-                console.log('尝试获取房间详情和主播ID...');
-                const url = new URL('/room/detail', window.location.origin);
-                url.searchParams.append('room', currentRoomId);
-                try {
-                    const response = await fetch(url.toString(), {
-                        method: 'GET',
-                        headers: {
-                            'Accept': 'application/json',
-                        },
-                    });
-
-                    const data = await response.json();
-
-                    if (data.success && data.payload && data.payload.host_id !== undefined) {
-                        hostUserId = data.payload.host_id;
-                        if (data.payload.name) {
-                            $('#roomName').text(data.payload.name).attr('title', data.payload.name);
-                        }
-                        console.log('获取房间详情成功，主播ID:', hostUserId);
-
-                        $('#roomNameContainer').attr('title', data.payload.name || '房间名称');
-                        return true;
-                    } else {
-                        console.error('获取房间详情失败:', data);
-                        showErrorToast('无法获取房间详情。');
-                        return false;
-                    }
-                } catch (error) {
-                    console.error('获取房间详情时出错:', error);
-                    showErrorToast('无法获取房间详情。');
-                    hostUserId = null;
-                    return false;
-                }
-            }
-
-            function connectWebSocket(token, roomId) {
-                if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-                    console.warn('WebSocket连接已存在或正在连接，无法重新连接。');
-                    return;
-                }
-
-                const wsUrl = `wss://${window.location.host}/ws/chat/${roomId}?token=${encodeURIComponent(token)}`;
-                console.log('尝试连接WebSocket:', wsUrl);
-
-                ws = new WebSocket(wsUrl);
-
-                ws.onopen = async function () {
-                    console.log('WebSocket连接已打开');
-                    hideToast('#warningToast');
-                    showSuccessToast('实时聊天连接成功。');
-                    const gotHostId = await fetchRoomDetailAndHostId();
-                    if (!gotHostId) {
-                        console.warn('无法获取房间详情，主播ID可能为null。');
-                    }
-                    await fetchViewersList();
-                    
-                    if (currentLoggedInUserId && hostUserId && currentLoggedInUserId === hostUserId) {
-                        console.log('设置房间名称编辑功能 - 当前用户ID:', currentLoggedInUserId, '房主ID:', hostUserId);
-                        setupRoomNameEditing();
-                    } else {
-                        console.log('当前用户不是房主 - 当前用户ID:', currentLoggedInUserId, '房主ID:', hostUserId);
-                    }
-                    
-                    startHeartbeat();
-                };
-
-                ws.onmessage = async function (event) {
-                    console.log('收到WebSocket消息:', event.data);
-                    try {
-                        const messageData = JSON.parse(event.data);
-
-                        if (messageData && messageData.t === "3") {
-                            clearTimeout(pongTimeoutId);
-                            return;
-                        }
-
-                        if (messageData && messageData.p && messageData.p.ev) {
-                            const eventPayload = messageData.p;
-                            const eventName = eventPayload.ev;
-                            const eventData = eventPayload.d;
-
-                            let userDetail;
-
-                            switch (eventName) {
-                                case 'join':
-                                    console.log("用户加入房间:", eventData);
-                                    if (eventData.capacity !== undefined) {
-                                        $('#viewerCount').text(eventData.capacity.toLocaleString());
-                                        $('#totalViewers').text(eventData.capacity.toLocaleString());
-                                    }
-
-                                    userDetail = await getUserDetails(eventData.user_id);
-                                    if (userDetail) {
-                                        addSystemMessageToChat(`${userDetail.username} 加入了直播间！`);
-                                    } else {
-                                        console.warn('无法获取用户详情:', eventData.user_id);
-                                        addSystemMessageToChat(`一位用户（ID: ${eventData.user_id}）加入了直播间！`);
-                                    }
-                                    await fetchViewersList();
-                                    break;
-                                case 'chat':
-                                    console.log("收到聊天消息:", eventData);
-                                    if (eventData.author_id !== undefined && eventData.content && eventData.created_at) {
-                                        if (eventData.author_id === currentLoggedInUserId) {
-                                            return;
-                                        }
-                                        userDetail = await getUserDetails(eventData.author_id);
-
-                                        let authorUsername = `用户 ${eventData.author_id}`;
-                                        let authorIsHost = false;
-
-                                        if (userDetail) {
-                                            authorUsername = userDetail.username;
-                                            authorIsHost = userDetail.isHost;
-                                        } else {
-                                            console.warn('无法获取用户详情:', eventData.author_id);
-                                        }
-
-                                        addMessageToChat(
-                                            eventData.content,
-                                            authorUsername,
-                                            eventData.author_id,
-                                            eventData.created_at,
-                                            authorIsHost
-                                        );
-                                        notifyNewIncomingMessage(eventData.author_id);
-                                    } else {
-                                        console.warn('无效的聊天消息格式:', eventData);
-                                    }
-                                    break;
-                                case 'leave':
-                                    console.log("用户离开房间:", eventData);
-                                    if (eventData.capacity !== undefined) {
-                                        $('#viewerCount').text(eventData.capacity);
-                                        $('#totalViewers').text(eventData.capacity);
-                                    }
-
-                                    userDetail = await getUserDetails(eventData.user_id);
-                                    if (userDetail) {
-                                        addSystemMessageToChat(`${userDetail.username} 离开了直播间。`);
-                                    } else {
-                                        console.warn('无法获取用户详情:', eventData.user_id);
-                                        addSystemMessageToChat(`一位用户（ID: ${eventData.user_id}）离开了直播间。`);
-                                    }
-                                    await fetchViewersList();
-                                    break;
-                                case 'transfer':
-                                    console.log("收到所有权转移事件:", eventData);
-                                    if (eventData && eventData.host_id !== undefined) {
-                                        const newHostId = eventData.host_id;
-                                        const oldHostId = hostUserId;
-
-                                        hostUserId = newHostId;
-
-                                        Promise.all([
-                                            getUserDetails(oldHostId),
-                                            getUserDetails(newHostId)
-                                        ]).then(([oldHostDetail, newHostDetail]) => {
-                                            const oldHostName = oldHostDetail ? oldHostDetail.username : `用户 ${oldHostId}`;
-                                            const newHostName = newHostDetail ? newHostDetail.username : `用户 ${newHostId}`;
-                                            addSystemMessageToChat(`${oldHostName} 已将直播间所有权转移给 ${newHostName}。`);
-                                        });
-
-                                        const roomNameContainer = $('#roomNameContainer');
-                                        if (currentLoggedInUserId && currentLoggedInUserId === newHostId) {
-                                            setupRoomNameEditing();
-                                        } else {
-                                            roomNameContainer.off('click.roomNameEdit');
-                                            roomNameContainer.removeClass('cursor-pointer hover:bg-[var(--hover-bg)] px-2 py-1 rounded-md transition-colors');
-                                            roomNameContainer.attr('title', $('#roomName').text() || '房间名称');
-                                        }
-
-                                        await fetchViewersList();
-                                    } else {
-                                        console.warn('无效的所有权转移事件格式:', eventData);
-                                    }
-                                    break;
-                                case 'room_name_updated':
-                                    console.log("收到房间名称更新事件:", eventData);
-                                    if (eventData && eventData.new_name !== undefined) {
-                                        const newName = eventData.new_name;
-                                        const updaterName = eventData.updater_name || '房主';
-                                        
-                                        $('#roomName').text(newName).attr('title', newName);
-                                        
-                                        addSystemMessageToChat(`${updaterName} 将房间名称更改为: ${newName}`);
-                                        
-                                        console.log('房间名称已更新为:', newName);
-                                    } else {
-                                        console.warn('无效的房间名称更新事件格式:', eventData);
-                                    }
-                                    break;
-                                default:
-                                    console.warn('未知的WebSocket事件:', eventName, eventData);
-                                    break;
-                            }
-                        } else {
-                            console.warn('无效的WebSocket消息格式:', event.data);
-                        }
-                    } catch (e) {
-                        console.error('处理WebSocket消息时出错:', e, event.data);
-                    }
-                };
-
-                ws.onclose = function (event) {
-                    console.warn('WebSocket连接已关闭:', event);
-                    stopHeartbeat();
-                    ws = null;
-
-                    let reasonMsg = 'WebSocket连接已断开。';
-                    let shouldReconnect = false;
-                    let reconnectDelay = 5000;
-
-                    if (event.reason) {
-                        reasonMsg += `原因: ${event.reason}`;
-                    }
-
-                    if (event.code === 1000 && event.reason === "Pong timeout") {
-                        reasonMsg += '正在尝试重新连接...';
-                        showWarningToast(reasonMsg, -1);
-                        shouldReconnect = true;
-                    } else if (event.code === 1000) {
-                        // 正常关闭
-                    } else if (event.code === 4004) {
-                        reasonMsg = '房间不存在或无法加入。';
-                        showErrorToast(reasonMsg);
-                        $('messageInput').prop('disabled', true).attr('placeholder', '无法连接到聊天。');
-                        $('#sendMessageBtn').prop('disabled', true);
-                    } else if (event.code >= 4000 && event.code < 5000) {
-                        reasonMsg = `连接错误：${event.reason || '未知错误(代码: ${event.code})'}`;
-                        showErrorToast(reasonMsg);
-                        $('messageInput').prop('disabled', true).attr('placeholder', '无法连接到聊天。');
-                        $('#sendMessageBtn').prop('disabled', true);
-                    } else {
-                        reasonMsg += '将在5s后尝试重新连接...';
-                        showErrorToast(reasonMsg, 5000);
-                        shouldReconnect = true;
-                    }
-
-                    if (shouldReconnect) {
-                        setTimeout(initilizeWebSocketConnection, reconnectDelay);
-                    }
-                };
-
-                ws.onerror = function (error) {
-                    console.error('WebSocket发生错误:', error);
-                    showErrorToast('WebSocket连接发生错误。');
-                    ws = null;
-                };
-            }
-
-            async function initilizeWebSocketConnection() {
-                if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-                    return;
-                }
-
-                currentRoomId = getRoomIdFromUrl();
-                if (!currentRoomId) {
-                    console.error('无法获取房间ID，无法连接WebSocket。');
-                    $('messageInput').prop('disabled', true).attr('placeholder', '无法连接到聊天。');
-                    $('#sendMessageBtn').prop('disabled', true);
-                    return;
-                }
-
-                const wsToken = await fetchWebSocketToken();
-                if (wsToken) {
-                    connectWebSocket(wsToken, currentRoomId);
-                } else {
-                    console.error('无法获取WebSocket令牌，无法连接。');
-                    $('messageInput').prop('disabled', true).attr('placeholder', '聊天凭证获取失败。');
-                    $('#sendMessageBtn').prop('disabled', true);
-                }
-            }
-
-            initilizeWebSocketConnection();
-
-            function setupRoomNameEditing() {
-                console.log('setupRoomNameEditing() 被调用');
-                const roomNameContainer = $('#roomNameContainer');
-                const roomNameSpan = $('#roomName');
-
-                roomNameContainer.off('click.roomNameEdit');
-                roomNameContainer.removeClass('cursor-pointer hover:bg-[var(--hover-bg)] px-2 py-1 rounded-md transition-colors');
-
-                roomNameContainer.addClass('cursor-pointer hover:bg-[var(--hover-bg)] px-2 py-1 rounded-md transition-colors');
-                roomNameContainer.attr('title', '点击修改房间名称（仅房主可用）');
-
-                let isEditing = false;
-                let isSaving = false;
-                
-                // 确保UI状态一致性的函数
-                function ensureUIConsistency() {
-                    if (isEditing || isSaving) {
-                        roomNameContainer.hide();
-                    } else {
-                        roomNameContainer.show();
-                        $('.room-name-editor').remove();
-                    }
-                }
-
-                roomNameContainer.on('click.roomNameEdit', function(e) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    
-                    // 首先确保UI状态一致
-                    ensureUIConsistency();
-                    
-                    // 强化检查：确保没有任何编辑器存在且不在保存状态
-                    if (isEditing || isSaving || $('.room-name-editor').length > 0) {
-                        return;
-                    }
-                    
-                    if (!currentLoggedInUserId || currentLoggedInUserId !== hostUserId) {
-                        showWarningToast('只有房主可以修改房间名称');
-                        return;
-                    }
-
-                    $('.room-name-editor').remove();
-
-                    isEditing = true;
-                    const currentName = roomNameSpan.text().trim();
-                    
-                    roomNameContainer.hide();
-                    
-                    if ($('.room-name-editor').length > 0) {
-                        $('.room-name-editor').remove();
-                    }
-
-                    // 检测是否为移动设备
-                    const isMobile = window.innerWidth <= 768;
-                    
-                    const input = $('<input type="text" maxlength="50" class="text-sm bg-[var(--primary-bg)] border border-[var(--accent-color)] px-2 py-1 rounded focus:outline-none focus:ring-2 focus:ring-[var(--accent-color)] focus:border-transparent min-w-[120px]">')
-                        .val(currentName)
-                        .attr('placeholder', '输入房间名称');
-                    
-                    const saveBtn = $('<button class="ml-2 px-2 py-1 text-xs bg-[var(--accent-color)] text-white rounded hover:bg-blue-600 transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--accent-color)]">')
-                        .html(`<i class="fas fa-check ${isMobile ? '' : 'mr-1'}"></i>${isMobile ? '' : '<span class="button-text">保存</span>'}`);
-                    
-                    const cancelBtn = $('<button class="ml-1 px-2 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors focus:outline-none">')
-                        .html(`<i class="fas fa-times ${isMobile ? '' : 'mr-1'}"></i>${isMobile ? '' : '<span class="button-text">取消</span>'}`);
-                    
-                    // 如果是移动端，给body添加编辑状态类
-                    if (isMobile) {
-                        $('body').addClass('mobile-editing');
-                    }
-                    
-                    const editContainer = $('<div class="flex items-center room-name-editor"></div>')
-                        .append(input, saveBtn, cancelBtn);
-                    
-                    roomNameContainer.after(editContainer);
-                    
-                    ensureUIConsistency();
-                    
-                    input.focus().select();
-
-                    function closeEditor() {
-                        if (!isEditing) return;
-                        editContainer.remove();
-                        $(document).off('click.roomNameEditor');
-                        isEditing = false;
-                        isSaving = false;
-                        
-                        $('body').removeClass('mobile-editing');
-                        
-                        ensureUIConsistency();
-                    }
-
-                    async function saveName() {
-                        if (isSaving) return;
-                        
-                        const newName = input.val().trim();
-                        
-                        if (!newName) {
-                            showWarningToast('房间名称不能为空');
-                            input.focus();
-                            return;
-                        }
-                        
-                        if (newName === currentName) {
-                            closeEditor();
-                            return;
-                        }
-
-                        if (newName.length > 50) {
-                            showWarningToast('房间名称不能超过50个字符');
-                            input.focus();
-                            return;
-                        }
-
-                        isSaving = true;
-                        ensureUIConsistency();
-                        
-                        const savingText = isMobile ? '<i class="fas fa-spinner fa-spin"></i>' : '<i class="fas fa-spinner fa-spin mr-1"></i><span class="button-text">保存中...</span>';
-                        saveBtn.prop('disabled', true).html(savingText);
-                        cancelBtn.prop('disabled', true);
-                        input.prop('disabled', true);
-
-                        try {
-                            const response = await fetch(`/room/${currentRoomId}/name`, {
-                                method: 'PUT',
-                                headers: {
-                                    'Content-Type': 'application/json',
-                                    'Accept': 'application/json'
-                                },
-                                body: JSON.stringify({ name: newName })
-                            });
-
-                            if (!response.ok) {
-                                let errorMsg = '更新失败';
-                                try {
-                                    const errorData = await response.json();
-                                    if (errorData.payload && errorData.payload.error) {
-                                        errorMsg = errorData.payload.error;
-                                    } else if (errorData.message) {
-                                        errorMsg = errorData.message;
-                                    }
-                                } catch (e) {
-                                    errorMsg = `HTTP ${response.status}: ${response.statusText}`;
-                                }
-                                throw new Error(errorMsg);
-                            }
-
-                            const responseData = await response.json();
-                            if (responseData.success) {
-                                roomNameSpan.text(newName).attr('title', newName);
-                                showSuccessToast('房间名称已更新');
-                                
-                                isSaving = false;
-                                closeEditor();
-                            } else {
-                                throw new Error(responseData.message || '更新失败');
-                            }
-                        } catch (error) {
-                            console.error('更新房间名称失败:', error);
-                            showErrorToast(`更新失败: ${error.message}`);
-                            
-                            isSaving = false;
-                            ensureUIConsistency();
-                            
-                            const saveText = isMobile ? '<i class="fas fa-check"></i>' : '<i class="fas fa-check mr-1"></i><span class="button-text">保存</span>';
-                            saveBtn.prop('disabled', false).html(saveText);
-                            cancelBtn.prop('disabled', false);
-                            input.prop('disabled', false).focus();
-                        }
-                    }
-
-                    input.on('keydown', function(e) {
-                        if (e.which === 13) { // Enter键
-                            e.preventDefault();
-                            if (!isSaving) {
-                                saveName();
-                            }
-                        } else if (e.which === 27) { // Esc键
-                            e.preventDefault();
-                            if (!isSaving) {
-                                closeEditor();
-                            }
-                        }
-                    });
-
-                    $(document).on('click.roomNameEditor', function(e) {
-                        if (!isSaving && !editContainer.is(e.target) && editContainer.has(e.target).length === 0) {
-                            closeEditor();
-                            $(document).off('click.roomNameEditor');
-                        }
-                    });
-
-                    saveBtn.on('click', function(e) {
-                        e.preventDefault();
-                        if (!isSaving) {
-                            saveName();
-                        }
-                    });
-                    
-                    cancelBtn.on('click', function(e) {
-                        e.preventDefault();
-                        if (!isSaving) {
-                            closeEditor();
-                            $(document).off('click.roomNameEditor');
-                        }
-                    });
-                });
-            }
-
-            function initKeyboardNavigation() {
-                $('body').addClass('keyboard-navigation');
-
-                $(document).on('keydown', function (e) {
-                    if (e.key === 'Escape') {
-                        if ($('#keyboardHint').hasClass('show')) {
-                            $('#keyboardHint').removeClass('show');
-                        }
-                    }
-
-                    if (e.key === '?' && !$(e.target).is('input')) {
-                        e.preventDefault();
-                        $('#keyboardHint').addClass('show');
-
-                        setTimeout(() => {
-                            $('#keyboardHint').removeClass('show');
-                        }, 3000);
-                    }
-                });
-
-                $(document).on('keydown', 'button[tabindex="0"]', function (e) {
-                    if (e.key === ' ' || e.key === 'Enter') {
-                        e.preventDefault();
-                        $(this).click();
-                    }
-                });
-
-                $('#streamVideo').on('keydown', function (e) {
-                    const video = this;
-                    switch (e.key) {
-                        case ' ':
-                            e.preventDefault();
-                            break;
-                        case 'f':
-                        case 'F':
-                            e.preventDefault();
-                            $('#fullscreenBtn').click();
-                            break;
-                        case 'm':
-                        case 'M':
-                            e.preventDefault();
-                            $('#muteBtn').click();
-                            break;
-                        case 'p':
-                        case 'P':
-                            e.preventDefault();
-                            $('#pipBtn').click();
-                            break;
-                        case 'ArrowUp':
-                            e.preventDefault();
-                            const currentVolume = $('#volumeSlider').val();
-                            const newVolumeUp = Math.min(100, parseInt(currentVolume) + 10);
-                            $('#volumeSlider').val(newVolumeUp).trigger('input');
-                            break;
-                        case 'ArrowDown':
-                            e.preventDefault();
-                            const currentVolumeDown = $('#volumeSlider').val();
-                            const newVolumeDown = Math.max(0, parseInt(currentVolumeDown) - 10);
-                            $('#volumeSlider').val(newVolumeDown).trigger('input');
-                            break;
-                    }
-                });
-
-                $('button, input, [tabindex="0"]').on('focus', function () {
-                    $(this).addClass('focused');
-                }).on('blur', function () {
-                    $(this).removeClass('focused');
-                });
-            }
-
-            initKeyboardNavigation();
-
-            const themeToggle = $('#themeToggle');
-            const themeIcon = $('#themeIcon');
-
-            if (localStorage.getItem('theme') === 'dark' ||
-                (!localStorage.getItem('theme') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-                document.documentElement.classList.add('dark');
-                themeIcon.removeClass('fa-moon').addClass('fa-sun');
-            }
-
-            themeToggle.on('click', function () {
-                if (document.documentElement.classList.contains('dark')) {
-                    document.documentElement.classList.remove('dark');
-                    localStorage.setItem('theme', 'light');
-                    themeIcon.removeClass('fa-sun').addClass('fa-moon');
-                } else {
-                    document.documentElement.classList.add('dark');
-                    localStorage.setItem('theme', 'dark');
-                    themeIcon.removeClass('fa-moon').addClass('fa-sun');
-                }
-            });
-
-            $('#chatTab').on('click', function () {
-                $('#chatTab').addClass('tab-active').removeClass('text-[var(--text-secondary)]').attr('aria-selected', 'true');
-                $('#viewersTab').removeClass('tab-active').addClass('text-[var(--text-secondary)]').attr('aria-selected', 'false');
-                $('#chatContainer').show();
-                $('#viewersContainer').hide();
-                unreadCount = 0;
-                updateChatBadge();
-            });
-
-            $('#viewersTab').on('click', function () {
-                $('#viewersTab').addClass('tab-active').removeClass('text-[var(--text-secondary)]').attr('aria-selected', 'true');
-                $('#chatTab').removeClass('tab-active').addClass('text-[var(--text-secondary)]').attr('aria-selected', 'false');
-                $('#viewersContainer').show();
-                $('#chatContainer').hide();
-            });
-
-            $('.message-wrapper').next('button').on('click', function () {
-                const wrapper = $(this).prev('.message-wrapper');
-                if (wrapper.hasClass('collapsed')) {
-                    wrapper.removeClass('collapsed');
-                    $(this).text('Show less');
-                } else {
-                    wrapper.addClass('collapsed');
-                    $(this).text('Show more');
-                }
-            });
-
-            $('#muteBtn').on('click', function () {
-                const video = $('#streamVideo')[0];
-                if (!video) return;
-
-                video.muted = !video.muted;
-
-                if (video.muted) {
-                    $(this).find('i').removeClass('fa-volume-up').addClass('fa-volume-mute');
-                    $(this).find('.tooltip').text('取消静音');
-                } else {
-                    $(this).find('i').removeClass('fa-volume-mute').addClass('fa-volume-up');
-                    $(this).find('.tooltip').text('静音');
-                    hideToast('#muteToast');
-                }
-            });
-
-            $('#volumeSlider').on('input', function () {
-                const volume = $(this).val() / 100;
-                const video = $('#streamVideo')[0];
-                if (!video) return;
-
-                video.volume = volume;
-
-                if (volume === 0 && !video.muted) {
-                    video.muted = true;
-                    $('#muteBtn').find('i').removeClass('fa-volume-up').addClass('fa-volume-mute');
-                    $('#muteBtn').find('.tooltip').text('取消静音');
-                } else if (volume > 0 && video.muted) {
-                    video.muted = false;
-                    $('#muteBtn').find('i').removeClass('fa-volume-mute').addClass('fa-volume-up');
-                    $('#muteBtn').find('.tooltip').text('静音');
-                    hideToast('#muteToast');
-                }
-            });
-
-            $('#pipBtn').on('click', function () {
-                if (document.pictureInPictureElement) {
-                    document.exitPictureInPicture();
-                } else if (document.pictureInPictureEnabled) {
-                    $('#streamVideo')[0].requestPictureInPicture();
-                }
-            });
-
-            $('#fullscreenBtn').on('click', function () {
-                const video = $('#streamVideo')[0];
-
-                if (!document.fullscreenElement) {
-                    if (video.requestFullscreen) {
-                        video.requestFullscreen();
-                    } else if (video.webkitRequestFullscreen) {
-                        video.webkitRequestFullscreen();
-                    } else if (video.msRequestFullscreen) {
-                        video.msRequestFullscreen();
-                    }
-                    $(this).find('i').removeClass('fa-expand').addClass('fa-compress');
-                } else {
-                    if (document.exitFullscreen) {
-                        document.exitFullscreen();
-                    } else if (document.webkitExitFullscreen) {
-                        document.webkitExitFullscreen();
-                    } else if (document.msExitFullscreen) {
-                        document.msExitFullscreen();
-                    }
-                    $(this).find('i').removeClass('fa-compress').addClass('fa-expand');
-                }
-            });
-
-            $('#sendMessageBtn').on('click', function () {
-                sendMessage();
-            });
-
-            $('#messageInput').on('keypress', function (e) {
-                if (e.which === 13) {
-                    sendMessage();
-                }
-            });
-
-            async function sendMessage() {
-                const messageContent = $('#messageInput').val().trim();
-                if (!messageContent) {
-                    return;
-                }
-                if (!currentRoomId || currentLoggedInUserId === null) {
-                    const errorMsg = !currentRoomId ? '房间ID未定义' : '无法获取当前用户信息';
-                    showErrorToast(`无法发送消息，${errorMsg}。`);
-                    return;
-                }
-
-                const isCurrentUserHost = (hostUserId !== null && currentLoggedInUserId === hostUserId);
-                addMessageToChat(
-                    messageContent,
-                    null,
-                    currentLoggedInUserId,
-                    new Date().toISOString(),
-                    isCurrentUserHost
-                );
-                $('#messageInput').val('').focus();
-
-                const sendMessageBtn = $('#sendMessageBtn');
-                sendMessageBtn.prop('disabled', true).addClass('opacity-50');
-
-                try {
-                    const response = await fetch('/chat/message', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            room: currentRoomId,
-                            content: messageContent
-                        })
-                    });
-
-                    if (!response.ok) {
-                        throw new Error(`Server responded with status: ${response.status}`);
-                    }
-
-                    const data = await response.json();
-
-                    if (!data.success) {
-                        console.error('发送消息失败:', data);
-                        showErrorToast(data.message || '发送消息失败，请重试。');
-                        if ($('#messageInput').val() === '') {
-                            $('#messageInput').val(messageContent);
-                        }
-                    }
-                } catch (error) {
-                    console.error('发送消息时发生错误:', error);
-                    showErrorToast('消息发送失败，请检查网络连接。');
-                    if ($('#messageInput').val() === '') {
-                        $('#messageInput').val(messageContent);
-                    }
-                } finally {
-                    sendMessageBtn.prop('disabled', false).removeClass('opacity-50');
-                }
-            }
-
-            function isEmojiOnlyMessage(message) {
-                const emojiRegex = /^[\p{Emoji}]+$/u;
-                return emojiRegex.test(message) &&
-                    !/[0-9a-zA-Z]/.test(message) &&
-                    message.length <= 3;
-            }
-
-            function isLongMessage(message) {
-                return message.length > 100;
-            }
-
-            function addMessageToChat(message, username = null, userId = null, timestamp = null, isHost = false) {
-                const usernameFinal = username || $('#username').text();
-                const userIdFinal = userId || currentLoggedInUserId;
-                const now = timestamp ? new Date(timestamp) : new Date();
-                const time = timestamp
-                    ? new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                    : now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-                const initials = usernameFinal.charAt(0).toUpperCase();
-                const userColor = getUserColor(userIdFinal);
-                const safeUserColor = (userColor || '').replace(/[^\w- ]/g, '');
-
-                const isEmojiOnly = isEmojiOnlyMessage(message);
-                const isLong = isLongMessage(message);
-
-                const $avatar = $('<div>')
-                    .addClass(`flex-shrink-0 w-8 h-8 rounded-full ${safeUserColor} flex items-center justify-center text-white font-medium`)
-                    .text(initials);
-
-                const $meta = $('<div>').addClass('flex items-center gap-2')
-                    .append($('<span>').addClass('font-medium').text(usernameFinal))
-                    .append(isHost ? $('<span>').addClass('bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200 text-xs px-1.5 py-0.5 rounded').text('HOST') : '')
-                    .append($('<span>').addClass('text-xs text-[var(--text-secondary)]').text(time));
-
-                const $container = $('<div>').addClass('message flex gap-2').append($avatar);
-
-                if (isLong) {
-                    const $wrapper = $('<div>').addClass('message-wrapper collapsed')
-                        .append($('<div>').addClass('p-2 rounded bg-[var(--message-bg)] message-text w-full').text(message));
-
-                    const $toggle = $('<button>').addClass('mt-1 text-xs text-[var(--accent-color)]').text('Show more');
-
-                    $toggle.on('click', function () {
-                        const collapsed = $wrapper.toggleClass('collapsed').hasClass('collapsed');
-                        $(this).text(collapsed ? 'Show more' : 'Show less');
-                    });
-
-                    $container.append(
-                        $('<div>').addClass('flex-grow')
-                            .append($meta)
-                            .append($('<div>').addClass('mt-1').append($wrapper).append($toggle))
-                    );
-                } else {
-                    const $msgText = $('<div>').addClass('p-2 rounded bg-[var(--message-bg)] message-text')
-                        .append(isEmojiOnly ? $('<span>').addClass('emoji-only').text(message) : $('<span>').text(message));
-
-                    $container.append(
-                        $('<div>')
-                            .append($meta)
-                            .append($('<div>').addClass('inline-flex mt-1').append($msgText))
-                    );
-                }
-
-                $('#chatContainer').append($container);
-                $('#chatContainer').scrollTop($('#chatContainer')[0].scrollHeight);
-            }
-
-            function addSystemMessageToChat(message, timestamp = null) {
-                const now = timestamp ? new Date(timestamp) : new Date();
-                const time = timestamp
-                    ? new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                    : now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-                const $icon = $('<i>')
-                    .addClass('fas fa-info-circle text-[var(--accent-color)]')
-                    .attr('aria-hidden', 'true');
-
-                const $msgText = $('<span>').text(message);
-                const $timeText = $('<span>').addClass('text-xs opacity-75').text(time);
-
-                const $inner = $('<div>')
-                    .addClass('flex items-center gap-2 px-3 py-2 bg-[var(--secondary-bg)] rounded-full text-sm text-[var(--text-secondary)]')
-                    .append($icon, $msgText, $timeText);
-
-                const $wrapper = $('<div>')
-                    .addClass('message flex justify-center my-3')
-                    .append($inner);
-
-                $('#chatContainer').append($wrapper);
-                $('#chatContainer').scrollTop($('#chatContainer')[0].scrollHeight);
-            }
-
-            $('#logoutBtn').on('click', function () {
-                fetch('/user/logout', { method: 'POST' })
-                    .then(_ => {
-                        window.localStorage.removeItem('authToken');
-                        window.location.href = '/';
-                    })
-                    .catch(error => {
-                        alert(error);
-                    })
-            });
-
-            async function getUserDetails(userId) {
-                if (typeof userId !== 'number') {
-                    console.warn('getUserDetails: userId is not a number, Received:', userId);
-                    try {
-                        userId = parseInt(userId);
-                        if (isNaN(userId)) throw new Error('Invalid userId conversion to number');
-                    } catch (e) {
-                        console.error('getUserDetails: Failed to convert userId to number:', e);
-                        return null;
-                    }
-                }
-
-                if (cachedUsers.has(userId)) {
-                    return cachedUsers.get(userId);
-                }
-
-                if (!currentRoomId) {
-                    console.warn('getUserDetails: currentRoomId is not set, cannot fetch user details.');
-                    return null;
-                }
-
-                console.log('Fetching user details for userId:', userId, 'in room:', currentRoomId);
-                try {
-                    const response = await fetch('/room/user', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json'
-                        },
-                        body: JSON.stringify({ user_id: userId, room: currentRoomId })
-                    });
-                    const data = await response.json();
-
-                    if (data.success && data.payload && data.payload.id !== undefined) {
-                        const user = data.payload;
-                        const isHost = (hostUserId !== null && user.id === hostUserId);
-                        const userDetail = {
-                            id: user.id,
-                            username: user.name,
-                            isHost: isHost,
-                            createdAt: user.created_at
-                        };
-                        cachedUsers.set(user.id, userDetail);
-                        return userDetail;
-                    } else if (!data.success && data.payload && data.payload.error) {
-                        console.error('获取用户详情失败:', data.payload.error);
-                        showErrorToast(`获取用户详情失败: ${data.payload.error}`);
-                        return null;
-                    } else {
-                        console.error('获取用户详情失败: 未知错误');
-                        showErrorToast(`获取用户详情失败: 未知错误`);
-                        return null;
-                    }
-                } catch (error) {
-                    console.error('获取用户详情失败:', error);
-                    showErrorToast(`获取用户详情失败: 网络错误`);
-                    return null;
-                }
-            }
-
-            async function fetchViewersList() {
-                if (!currentRoomId) {
-                    console.error('当前直播间ID未设置，无法获取观众列表。');
-                    $('#viewersList').empty().append(
-                        $('<p>').addClass('text-center text-[var(--text-secondary)]').text('无法加载房间列表。')
-                    );
-                    return;
-                }
-
-                try {
-                    const response = await fetch('/room/user_list', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            Accept: 'application/json'
-                        },
-                        body: JSON.stringify({ room: currentRoomId })
-                    });
-
-                    const data = await response.json();
-
-                    if (!(data.success && data.payload && data.payload.users)) {
-                        const err = data.payload && data.payload.error ? data.payload.error : '未知错误';
-                        console.error('获取观众列表失败:', err);
-                        showErrorToast(`获取观众列表失败: ${err}`);
-                        $('#viewersList').empty().append(
-                            $('<p>').addClass('text-center text-[var(--text-secondary)]').text('无法加载观众列表')
-                        );
-                        $('#totalViewers,#viewerCount').text('0');
-                        return;
-                    }
-
-                    const users = data.payload.users;
-                    const currentUsername = $('#username').text();
-                    currentLoggedInUserId = null;
-                    const loggedInUserObject = users.find(u => u.name === currentUsername);
-                    if (loggedInUserObject) currentLoggedInUserId = loggedInUserObject.id;
-
-                    cachedUsers.clear();
-                    const $viewerList = $('#viewersList').empty();
-                    const statusClasses = {
-                        host: 'bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200',
-                        online: 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200'
-                    };
-
-                    users.forEach(user => {
-                        const isUserHost = hostUserId !== null && user.id === hostUserId;
-                        cachedUsers.set(user.id, { id: user.id, username: user.name, isHost: isUserHost });
-
-                        const initials = user.name.charAt(0).toUpperCase();
-                        const safeColor = (getUserColor(user.id) || '').replace(/[^\w- ]/g, '');
-
-                        const $avatar = $('<div>')
-                            .addClass(['w-7', 'h-7', 'rounded-full', safeColor, 'flex', 'items-center', 'justify-center', 'text-white', 'text-sm', 'font-medium'])
-                            .text(initials);
-
-                        const $name = $('<span>').attr('title', user.name).text(user.name);
-
-                        const $status = $('<span>')
-                            .addClass(['text-xs', (isUserHost ? statusClasses.host : statusClasses.online), 'px-1.5', 'py-0.5', 'rounded'])
-                            .text(isUserHost ? 'Host' : 'Online');
-
-                        const $left = $('<div>').addClass('flex items-center gap-2').append($avatar, $name);
-                        const $right = $('<div>').addClass('flex items-center gap-1');
-
-                        if (currentLoggedInUserId && hostUserId && currentLoggedInUserId === hostUserId && !isUserHost) {
-                            const $btn = $('<button>')
-                                .addClass('transfer-ownership-btn no-focus ml-1 p-1.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-color)] focus-visible:ring-offset-1 dark:focus-visible:ring-offset-[var(--primary-bg)] transition-colors')
-                                .attr({
-                                    'data-userid': user.id,
-                                    'data-username': user.name,
-                                    title: `转移所有权给 ${user.name}`,
-                                    'aria-label': `将所有权转移给 ${user.name}`
-                                })
-                                .append($('<i>').addClass('fas fa-crown w-4 h-4 pointer-events-none'));
-                            $right.append($btn);
-                        }
-
-                        $right.append($status);
-
-                        const $item = $('<div>')
-                            .addClass('flex items-center justify-between p-2 hover:bg-[var(--hover-bg)] rounded')
-                            .append($left, $right);
-
-                        $viewerList.append($item);
-                    });
-
-                    $('#viewersList').off('click', '.transfer-ownership-btn').on('click', '.transfer-ownership-btn', async function () {
-                        const $btn = $(this);
-                        if ($btn.prop('disabled')) return;
-
-                        const targetUserId = parseInt($btn.data('userid'), 10);
-                        const targetUsername = $btn.data('username');
-
-                        $btn.prop('disabled', true).addClass('opacity-50');
-
-                        try {
-                            await handleTransferOwnership(targetUserId, targetUsername);
-                        } catch (e) {
-                            console.error("Transfer ownership failed at handler level", e);
-                        } finally {
-                            setTimeout(() => {
-                                $btn.prop('disabled', false).removeClass('opacity-50');
-                            }, 1000);
-                        }
-                    });
-
-                    $('#totalViewers').text(users.length.toLocaleString());
-                    console.log('观众列表已更新:', users.length, '观众:', users);
-                } catch (error) {
-                    console.error('获取观众列表失败:', error);
-                    showErrorToast('获取观众列表失败: 网络错误');
-                }
-            }
-
-            function getUserColor(userId) {
-                const colors = ['bg-blue-500', 'bg-green-500', 'bg-red-500', 'bg-yellow-500', 'bg-purple-500', 'bg-pink-500'];
-
-                if (typeof userId !== 'number' || isNaN(userId)) {
-                    return colors[Math.floor(Math.random() * colors.length)];
-                }
-
-                const colorIndex = Math.abs(userId) % colors.length;
-                return colors[colorIndex];
-            }
-
-            // function addViewerToList(viewer) {
-            //     const initials = viewer.username.charAt(0).toUpperCase();
-            //     const userColor = getUserColor(viewer.userId);
-
-            //     const statusClass = viewer.isHost
-            //         ? 'bg-blue-100 dark:bg-blue-900 text-blue-800 dark:text-blue-200'
-            //         : 'bg-green-100 dark:bg-green-900 text-green-800 dark:text-green-200';
-
-            //     const statusText = viewer.isHost ? 'Host' : 'Online';
-
-            //     const viewerHTML = `
-            //         <div class="flex items-center justify-between p-2 hover:bg-[var(--hover-bg)] rounded">
-            //             <div class="flex items-center gap-2">
-            //                 <div class="w-7 h-7 rounded-full ${userColor} flex items-center justify-center text-white text-sm font-medium">
-            //                     ${initials}
-            //                 </div>
-            //                 <span>
-            //                     ${viewer.username}
-            //                 </span>
-            //             </div>
-            //             <span class="text-xs ${statusClass} px-1.5 py-0.5 rounded">${statusText}</span>
-            //         </div>
-            //     `;
-
-            //     $('#viewersList').append(viewerHTML);
-            // }
-
-            async function handleTransferOwnership(targetUserId, targetUsername) {
-                if (!currentRoomId) {
-                    showToast("房间ID未知，无法转移所有权。");
-                    return;
-                }
-
-                try {
-                    const response = await fetch('/room/transfer', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json',
-                        },
-                        body: JSON.stringify({
-                            room: currentRoomId,
-                            target_id: targetUserId
-                        })
-                    })
-                    const data = await response.json();
-
-                    if (response.ok && data.success) {
-                        showSuccessToast(`所有权已成功转移给 ${targetUsername}。`);
-                        hostUserId = targetUserId;
-
-                        await fetchViewersList();
-                    } else {
-                        console.error('转移所有权失败', data);
-                        const errorMessage = data.payload?.error || '未知错误。';
-                        showErrorToast(errorMessage);
-                    }
-                } catch (error) {
-                    console.error('转移所有权时发生错误', error);
-                    showErrorToast('转移所有权时发生网络错误。');
-                }
-            }
-
-            function stopHeartbeat() {
-                clearInterval(heartbeatIntervalId);
-                clearTimeout(pongTimeoutId);
-                heartbertIntervalId = null;
-                pongTimeoutId = null;
-                console.log('心脏停博。');
-            }
-
-            function sendPing() {
-                if (ws && ws.readyState === WebSocket.OPEN) {
-                    if (currentLoggedInUserId === null) {
-                        return;
-                    }
-
-                    pingMessageIdCounter++;
-                    pingSequenceNumberCounter++;
-
-                    const pingMsg = {
-                        a: currentLoggedInUserId,
-                        id: pingMessageIdCounter,
-                        p: {
-                            id: pingMessageIdCounter,
-                            sn: pingSequenceNumberCounter
-                        },
-                        t: '2'
-                    };
-
-                    try {
-                        ws.send(JSON.stringify(pingMsg));
-                        clearTimeout(pongTimeoutId);
-                        pongTimeoutId = setTimeout(handlePongTimeout, PONG_TIMEOUT);
-                    } catch (error) {
-                        console.error('Error sending ping:', error);
-                        handlePongTimeout();
-                    }
-                } else {
-                    stopHeartbeat();
-                }
-            }
-
-            function handlePongTimeout() {
-                console.warn(`Pong not received within ${PONG_TIMEOUT / 1000} seconds.`);
-                showWarningToast('与服务器的连接可能已断开，正在尝试重新连接...', -1);
-                if (ws) {
-                    ws.close(1000, "Pong timeout");
-                }
-            }
-
-            function startHeartbeat() {
-                stopHeartbeat();
-                heartbeatIntervalId = setInterval(sendPing, HEARTBEAT_INTERVAL);
-                console.log('💓');
-                setTimeout(sendPing, 1000);
-            }
-        });
-
-        // 移动端视口高度动态适配
-        function updateViewportHeight() {
-            const vh = window.innerHeight * 0.01;
-            document.documentElement.style.setProperty('--vh', `${vh}px`);
-            
-            // 动态更新头部和底部高度
-            const header = document.querySelector('header');
-            const footer = document.querySelector('footer');
-            
-            if (header) {
-                const headerHeight = header.offsetHeight;
-                document.documentElement.style.setProperty('--header-height', `${headerHeight}px`);
-            }
-            
-            if (footer) {
-                const footerHeight = footer.offsetHeight;
-                document.documentElement.style.setProperty('--footer-height', `${footerHeight}px`);
-            }
-        }
-
-        // 初始化视口高度
-        updateViewportHeight();
-
-        // 监听窗口大小变化（包括地址栏显示/隐藏）
-        window.addEventListener('resize', updateViewportHeight);
-        window.addEventListener('orientationchange', () => {
-            setTimeout(updateViewportHeight, 100);
-        });
-
-    </script>
+    <script type="module" src="/public/js/main.js"></script>
 </body>
 
 </html>
