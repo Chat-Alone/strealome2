@@ -365,6 +365,11 @@ impl Rooms {
         self.rooms.get(room_link)
             .map(|r| r.clone()).ok_or(RoomError::RoomNotFound)
     }
+
+    /// Snapshot all active rooms without holding `DashMap` guards across `.await`.
+    pub fn all_rooms(&self) -> Vec<Room> {
+        self.rooms.iter().map(|entry| entry.value().clone()).collect()
+    }
     
     fn hosted_rooms(&self, host_id: i32) -> Vec<Room> {
         let rooms = self.hosts.get(&host_id)
