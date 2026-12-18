@@ -1,0 +1,15 @@
+# live777 / liveion SFU configuration for CI and local E2E loopback tests.
+
+[http]
+listen = "127.0.0.1:7777"
+cors = ["*"]
+
+[webrtc]
+ice_addrs = ["udp://127.0.0.1:3478", "tcp://127.0.0.1:3478"]
+ice_lite = false
+
+[auth]
+tokens = ["ci-liveion-secret"]
+
+[log]
+level = "info"

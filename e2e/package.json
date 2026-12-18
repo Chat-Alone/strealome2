@@ -1,0 +1,16 @@
+{
+  "name": "strealome-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:core": "playwright test tests/01-auth-room-chat.spec.ts tests/02-browser-p2p.spec.ts",
+    "test:headed": "playwright test --headed",
+    "typecheck": "bun --bun tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
