@@ -3,7 +3,7 @@ use axum::extract::{Path, State, WebSocketUpgrade};
 use axum::response::IntoResponse;
 
 use super::{Response, AppState, Jwt};
-use crate::service::{chat, room};
+use crate::service::chat;
 
 async fn upgrade(
     jwt: Jwt, State(s): State<AppState>,
@@ -17,7 +17,7 @@ async fn upgrade(
     ws.on_upgrade(
         async move |socket| {
             if let Err(e) = 
-                chat::handle_websocket(socket, room_link, jwt.sub, s.repository, s.rooms).await {
+                chat::handle_websocket(socket, room_link, jwt.sub, s.repository, s.rooms, s.media).await {
                 eprintln!("Error: {}", e)
             }
         }

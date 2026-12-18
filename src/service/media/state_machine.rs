@@ -331,8 +331,9 @@ impl MediaService {
         Ok(())
     }
 
-    /// Tear down an already-removed `StreamSession`: kill `liveion`, drop proxies, broadcast `stream_ended`.
-    pub async fn teardown_session(&self, room_link: &str, session: StreamSession, reason: &str) {
+    /// Clean up timers, proxy sessions, and upstream `liveion` state for an already-removed `StreamSession`
+    /// without broadcasting `stream_ended` (used when `Rooms::leave_room` already emitted it).
+    pub async fn cleanup_session_resources(&self, room_link: &str, session: &StreamSession) {
         self.cancel_room_timers(room_link);
         self.sfu_activated_at.remove(&session.stream_id);
         self.remove_proxy_sessions_for_stream(room_link, &session.stream_id);
@@ -345,6 +346,11 @@ impl MediaService {
                 );
             }
         }
+    }
+
+    /// Tear down an already-removed `StreamSession`: kill `liveion`, drop proxies, broadcast `stream_ended`.
+    pub async fn teardown_session(&self, room_link: &str, session: StreamSession, reason: &str) {
+        self.cleanup_session_resources(room_link, &session).await;
 
         if let Ok(room) = self.rooms.get_room_by_link(room_link) {
             Self::broadcast_event(
