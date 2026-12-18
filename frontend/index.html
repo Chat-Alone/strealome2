@@ -297,6 +297,25 @@
             }
         }
 
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function sanitizeCoverUrl(url) {
+            if (typeof url !== 'string') return null;
+            const trimmed = url.trim();
+            if (!trimmed) return null;
+            if ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || /^https?:\/\//i.test(trimmed)) {
+                return escapeHtml(trimmed);
+            }
+            return null;
+        }
+
 
         class ThemeManager {
             constructor() {
@@ -376,7 +395,8 @@
                         name: apiRoom.name,
                         creator: apiRoom.host_name,
                         createTime: formatISODate(apiRoom.created_at),
-                        status: apiRoom.hosting ? 'live' : 'offline',
+                        isLive: Boolean(apiRoom.is_live),
+                        coverUrl: apiRoom.cover_url || null,
                         audienceCount: apiRoom.member_cnt
                     }));
                 } catch (error) {
@@ -493,33 +513,59 @@
             }
 
             createRoomCard(room) {
-                const statusBadge = room.status === 'live'
-                    ? '<span class="flex-shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"><span class="w-2 h-2 bg-red-400 rounded-full mr-1.5 animate-pulse"></span>直播中</span>'
-                    : '<span class="flex-shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-300">离线</span>';
+                const safeId = escapeHtml(room.id);
+                const safeName = escapeHtml(room.name);
+                const safeCreator = escapeHtml(room.creator || 'N/A');
+                const safeCreateTime = escapeHtml(room.createTime);
+                const safeCoverUrl = sanitizeCoverUrl(room.coverUrl);
 
-                const audienceDisplay = room.status === 'live' && typeof room.audienceCount === 'number'
+                const statusBadge = room.isLive
+                    ? '<span class="flex-shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/90 dark:text-red-200 backdrop-blur-sm shadow-sm"><span class="w-2 h-2 bg-red-500 rounded-full mr-1.5 animate-pulse"></span>直播中</span>'
+                    : '<span class="flex-shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-800/90 dark:text-gray-300 backdrop-blur-sm">未开播</span>';
+
+                const headerHtml = safeCoverUrl
+                    ? `
+                        <div class="relative aspect-video w-full bg-gray-900 overflow-hidden">
+                            <img src="${safeCoverUrl}" alt="${safeName}" loading="lazy" class="w-full h-full object-cover" onerror="this.classList.add('hidden');if(this.nextElementSibling){this.nextElementSibling.classList.remove('hidden');}">
+                            <div class="hidden w-full h-full flex items-center justify-center bg-gradient-to-br from-gray-800 via-gray-900 to-black text-gray-500">
+                                <i class="fas fa-broadcast-tower text-2xl opacity-60"></i>
+                            </div>
+                            <div class="absolute top-2.5 left-2.5">${statusBadge}</div>
+                        </div>
+                    `
+                    : `
+                        <div class="relative h-12 px-4 flex items-center justify-between bg-gradient-to-r from-gray-800 via-gray-900 to-gray-950 border-b border-gray-200 dark:border-gray-800">
+                            <span class="text-xs font-medium text-gray-400 flex items-center gap-1.5">
+                                <i class="fas fa-broadcast-tower opacity-70"></i>
+                                <span>直播间</span>
+                            </span>
+                            ${statusBadge}
+                        </div>
+                    `;
+
+                const audienceDisplay = typeof room.audienceCount === 'number' && Number.isFinite(room.audienceCount)
                     ? `<span class="text-sm text-gray-500 dark:text-gray-400"><i class="fas fa-eye mr-1"></i>${room.audienceCount}</span>`
                     : '';
 
                 return `
-                    <div class="bg-white dark:bg-dark-card rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 flex flex-col p-4 hover:shadow-md dark:hover:bg-dark-card-hover transition-shadow">
-                        <div class="flex-grow">
-                            <div class="flex justify-between items-start gap-2 mb-2">
-                                <h3 class="font-semibold text-gray-900 dark:text-white truncate" title="${room.name}">${room.name}</h3>
-                                ${statusBadge}
+                    <div class="bg-white dark:bg-dark-card rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 flex flex-col overflow-hidden hover:shadow-md dark:hover:bg-dark-card-hover transition-shadow">
+                        ${headerHtml}
+                        <div class="p-4 flex flex-col flex-grow">
+                            <div class="flex-grow">
+                                <h3 class="font-semibold text-gray-900 dark:text-white truncate mb-2" title="${safeName}">${safeName}</h3>
+                                <p class="text-sm text-gray-600 dark:text-gray-400 mb-1 truncate">
+                                    <i class="fas fa-user-tie fa-fw mr-1 text-gray-400"></i>
+                                    ${safeCreator}
+                                </p>
+                                <p class="text-sm text-gray-500 dark:text-gray-500">
+                                    <i class="fas fa-clock fa-fw mr-1 text-gray-400"></i>
+                                    ${safeCreateTime}
+                                </p>
                             </div>
-                            <p class="text-sm text-gray-600 dark:text-gray-400 mb-1">
-                                <i class="fas fa-user-tie fa-fw mr-1 text-gray-400"></i>
-                                ${room.creator || 'N/A'}
-                            </p>
-                            <p class="text-sm text-gray-500 dark:text-gray-500">
-                                <i class="fas fa-clock fa-fw mr-1 text-gray-400"></i>
-                                ${room.createTime}
-                            </p>
-                        </div>
-                        <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex justify-between items-center">
-                            <div>${audienceDisplay}</div>
-                            ${room.status === 'live' ? `<button onclick="window.roomManager.joinLiveRoom('${room.id}')" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg font-medium transition-colors">进入房间</button>` : `<div></div>`}
+                            <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700 flex justify-between items-center">
+                                <div>${audienceDisplay}</div>
+                                <button type="button" data-room-id="${safeId}" class="join-room-card-btn px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded-lg font-medium transition-colors">进入房间</button>
+                            </div>
                         </div>
                     </div>
                 `;
@@ -527,7 +573,7 @@
 
             joinLiveRoom(roomId) {
                 this.showNotification(`正在进入房间 ${roomId}...`, 'info');
-                window.location.href = `/share/${roomId}`;
+                window.location.href = `/share/${encodeURIComponent(roomId)}`;
             }
 
             async createRoom(roomName) {
@@ -610,7 +656,7 @@
                 notification.innerHTML = `
                     <div class="flex items-center">
                         <i class="fas ${iconClasses[type] || iconClasses.info} mr-2"></i>
-                        <span>${message}</span>
+                        <span>${escapeHtml(message)}</span>
                     </div>
                 `;
 
@@ -631,6 +677,16 @@
             }
 
             bindEvents() {
+                const roomsGrid = document.getElementById('rooms-grid');
+                if (roomsGrid) {
+                    roomsGrid.addEventListener('click', (e) => {
+                        const joinCardBtn = e.target.closest('.join-room-card-btn');
+                        if (joinCardBtn && joinCardBtn.dataset.roomId) {
+                            this.joinLiveRoom(joinCardBtn.dataset.roomId);
+                        }
+                    });
+                }
+
                 const searchInput = document.getElementById('search-rooms');
                 if (searchInput) {
                     searchInput.addEventListener('input', () => {

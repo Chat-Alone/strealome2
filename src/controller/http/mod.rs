@@ -1,5 +1,6 @@
 mod room;
 mod chat;
+mod rtc;
 mod user;
 mod r#static;
 
@@ -17,11 +18,13 @@ async fn fallback_404(State(_state): State<AppState>) -> AxumResponse {
 }
 
 pub fn route(path: &str, app_state: AppState) -> Router {
+    let max_cover_bytes = app_state.config.max_cover_bytes;
     let inner = Router::new()
         .merge(r#static::route("/"))
         .merge(chat::route("/chat"))
         .merge(user::route("/user"))
-        .merge(room::route("/room"))
+        .merge(room::route("/room", max_cover_bytes))
+        .merge(rtc::route("/rtc"))
         .fallback(fallback_404)
         .with_state(app_state);
     

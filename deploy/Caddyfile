@@ -1,0 +1,6 @@
+{$DOMAIN} {
+	reverse_proxy 127.0.0.1:56657 {
+		# Disable response buffering for low-latency SSE (/rtc/v1/sse) and streaming
+		flush_interval -1
+	}
+}

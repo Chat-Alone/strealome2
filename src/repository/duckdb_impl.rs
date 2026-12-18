@@ -1,4 +1,4 @@
-use std::sync::{ Arc, LazyLock };
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -6,15 +6,11 @@ use chrono::{DateTime, Utc};
 use tokio::{sync::Mutex, time };
 use duckdb::{Connection, Result as DuckDBResult, Error as DuckDBError, Row, params};
 
-use crate::REPO_CFG;
-use crate::model::UserModel;
+use crate::model::user::UserModel;
 
 use super::{RepoConfig, Repository, Error};
 use super::crud::CRUD;
 use super::user::UserRepo;
-
-pub static DUCKDB_REPO: LazyLock<DuckDBRepo> =
-    LazyLock::new(|| DuckDBRepo::init(&REPO_CFG).expect("Failed to init") );
 
 #[derive(Debug)]
 pub struct DuckDBRepo {
@@ -24,10 +20,6 @@ pub struct DuckDBRepo {
 
 #[async_trait]
 impl Repository for DuckDBRepo {
-    async fn conn() -> Self {
-        DUCKDB_REPO.clone().await
-    }
-    
     async fn clone(&self) -> Self {
         let get_conn = time::timeout(Duration::from_millis(100), self.conn.lock());
         if let Ok(conn) = get_conn.await {
@@ -51,8 +43,15 @@ impl DuckDBRepo {
         }
     }
 
-    fn init(cfg: &RepoConfig) -> Result<Self, Error> {
+    /// Open a DuckDB repository at `cfg.url`, creating any missing parent directory.
+    pub fn open(cfg: &RepoConfig) -> Result<Self, Error> {
         if let RepoConfig { url: Some(url), schema: Some(schema), .. } = cfg {
+            if let Some(parent) = std::path::Path::new(url)
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent)?;
+            }
             let conn = Connection::open(url)?;
             let ret = Self::new(conn, schema.to_string());
 

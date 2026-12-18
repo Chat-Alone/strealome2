@@ -1,21 +1,8 @@
-mod controller;
-mod model;
-mod repository;
-mod service;
-
-use std::sync::{Arc};
-use chrono::Duration;
+use std::sync::Arc;
 use tokio::task::JoinHandle;
-use repository::{ Repo, RepoConfig, Repository };
-
-
-static REPO_CFG: RepoConfig = RepoConfig {
-    url: Some("res/sqlite.db"),
-    schema: Some("strealome"),
-    username: None,
-    password: None,
-    database: None,
-};
+use strealome::config::AppConfig;
+use strealome::controller;
+use strealome::repository::{Repo, RepoConfig};
 
 async fn ctrl_c_task() -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -25,18 +12,34 @@ async fn ctrl_c_task() -> JoinHandle<()> {
 
 #[tokio::main]
 async fn main() {
-    let repo = Repo::conn().await;
+    let cfg = Arc::new(match AppConfig::load() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            eprintln!("Configuration error: {e}");
+            std::process::exit(1);
+        }
+    });
 
-    let mut serve_task = controller::listen(
-        "0.0.0.0:56657",
-        Arc::new(repo),
-        "secret".to_string(),
-        Duration::minutes(300),
-        Duration::days(7),
-    ).await;
-    
+    let repo_cfg = RepoConfig {
+        url: Some(cfg.db_path.clone()),
+        schema: Some("strealome".to_string()),
+        username: None,
+        password: None,
+        database: None,
+    };
+
+    let repo = match Repo::open(&repo_cfg) {
+        Ok(repo) => repo,
+        Err(e) => {
+            eprintln!("Failed to open repository: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let mut serve_task = controller::listen(cfg, Arc::new(repo)).await;
+
     let mut ctrl_c_task = ctrl_c_task().await;
-    
+
     tokio::select! {
         _ = &mut ctrl_c_task => {
             println!("Ctrl-C received, shutting down.");

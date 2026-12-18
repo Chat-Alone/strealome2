@@ -1,0 +1,10 @@
+target/
+.git/
+.worktrees/
+.superpowers/
+deploy/data/
+deploy/.env
+res/*.db
+e2e/
+.github/
+docs/

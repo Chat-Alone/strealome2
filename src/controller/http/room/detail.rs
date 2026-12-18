@@ -17,7 +17,7 @@ async fn get(jwt: Jwt, State(state): State<AppState>, Query(req): Query<GetReque
     if let Err(e) = room.contains_user(jwt.sub) { return e.into() }
     let resp = RoomResp::from(room, jwt.sub, state.repository).await;
     match resp {
-        Ok(resp) => Response::success(Some(resp)),
+        Ok(resp) => Response::success(Some(resp.with_ice_servers(state.config.ice_servers()))),
         Err(e) => e.into()
     }
 }
