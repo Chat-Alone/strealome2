@@ -741,3 +741,34 @@ fn test_p2p_player_broadcast_module_contracts() {
         "ws.on('stream_started') must guard on both isBrowserBroadcasting and startingBrowserStream"
     );
 }
+
+#[test]
+fn test_index_html_room_cards_contract() {
+    let html = std::fs::read_to_string("frontend/index.html")
+        .expect("read frontend/index.html");
+
+    assert!(
+        html.contains("apiRoom.is_live"),
+        "frontend/index.html must reference apiRoom.is_live"
+    );
+    assert!(
+        html.contains("apiRoom.cover_url"),
+        "frontend/index.html must reference apiRoom.cover_url"
+    );
+    assert!(
+        !html.contains("apiRoom.hosting ? 'live' : 'offline'"),
+        "frontend/index.html must no longer use apiRoom.hosting ? 'live' : 'offline'"
+    );
+    assert!(
+        html.contains("escapeHtml"),
+        "frontend/index.html must escape room fields with escapeHtml"
+    );
+    assert!(
+        html.contains("进入房间"),
+        "frontend/index.html must render 进入房间 button"
+    );
+    assert!(
+        html.contains("未开播") && html.contains("直播中"),
+        "frontend/index.html must display 直播中 and 未开播 badges"
+    );
+}
