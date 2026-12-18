@@ -1,5 +1,6 @@
 mod room;
 mod chat;
+mod rtc;
 mod user;
 mod r#static;
 
@@ -23,6 +24,7 @@ pub fn route(path: &str, app_state: AppState) -> Router {
         .merge(chat::route("/chat"))
         .merge(user::route("/user"))
         .merge(room::route("/room", max_cover_bytes))
+        .merge(rtc::route("/rtc"))
         .fallback(fallback_404)
         .with_state(app_state);
     
