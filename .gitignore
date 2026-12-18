@@ -25,3 +25,7 @@ sqlite3.lib
 
 # Local git worktrees
 .worktrees/
+
+# Deployment secrets and runtime database data
+deploy/.env
+deploy/data/

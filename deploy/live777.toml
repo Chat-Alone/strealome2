@@ -1,0 +1,40 @@
+# live777 / liveion SFU configuration (schema verified against binbat/live777 v0.10.2)
+# Releases & docs: https://github.com/binbat/live777/releases
+#
+# Firewall reminder (US West 10G VPS):
+#   - Open TCP 80, TCP 443, UDP 443 for Caddy
+#   - Open UDP 3478 and TCP 3478 for WebRTC ICE media (UDP + passive ICE-TCP mux)
+#   - Keep 56657 and 7777 closed externally (loopback-only)
+
+[http]
+# Strictly loopback-only: Strealome proxies/authenticates all WHIP, WHEP, SSE, and admin calls.
+listen = "127.0.0.1:7777"
+# Modern live777 expects an explicit origin list (boolean cors=true is deprecated).
+cors = ["*"]
+
+[webrtc]
+# Single-port UDP + passive ICE-TCP mux mode: binds one UDP and one TCP listener
+# on port 3478 and dispatches sessions by ICE ufrag. Supporting passive ICE-TCP
+# improves reliability across China <-> US routes where UDP may be throttled.
+ice_addrs = ["udp://0.0.0.0:3478", "tcp://0.0.0.0:3478"]
+# Server-side WHIP/WHEP sessions run as ICE Lite (RFC 8445 section 2.7).
+# Set false only if the host itself is behind NAT and needs srflx/relay candidates.
+ice_lite = true
+
+# Explicit public STUN servers advertised to WHIP/WHEP clients via Link headers
+# (modern live777 defaults to LAN-only with no built-in STUN).
+[[ice_servers]]
+urls = [
+    "stun:stun.cloudflare.com:3478",
+    "stun:stun.miwifi.com:3478",
+    "stun:stun.chat.bilibili.com:3478",
+]
+
+[auth]
+# Static bearer token checked on Authorization: Bearer <token>.
+# MUST match LIVEION_SECRET in deploy/.env.
+# If you leave LIVEION_SECRET empty in deploy/.env, remove or empty `tokens` here.
+tokens = ["CHANGE_ME_MATCH_LIVE777_TOML_AUTH_TOKENS"]
+
+[log]
+level = "info"
