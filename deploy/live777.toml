@@ -3,8 +3,11 @@
 #
 # Firewall reminder (US West 10G VPS):
 #   - Open TCP 80, TCP 443, UDP 443 for Caddy
-#   - Open UDP 3478 and TCP 3478 for WebRTC ICE media (UDP + passive ICE-TCP mux)
-#   - Keep 56657 and 7777 closed externally (loopback-only)
+#   - Open ephemeral UDP ports for live777 v0.10.2 WebRTC ICE UDP media
+#     (`ice_udp_addrs = ["auto"]` binds `<host_ip>:0` per peer using Linux
+#     `net.ipv4.ip_local_port_range`, default UDP 32768-60999; narrow that
+#     sysctl range if you want a smaller firewall window)
+#   - Keep TCP 56657 and 7777 closed externally (loopback-only)
 
 [http]
 # Strictly loopback-only: Strealome proxies/authenticates all WHIP, WHEP, SSE, and admin calls.

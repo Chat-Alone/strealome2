@@ -14,8 +14,10 @@
 #
 # Host firewall rules (e.g. US West 10G VPS):
 #   - ALLOW TCP 80, 443 and UDP 443 (Caddy HTTP/HTTPS/HTTP3 + ACME)
-#   - ALLOW UDP 3478 and TCP 3478 (live777 WebRTC ICE UDP + passive ICE-TCP mux)
-#   - KEEP 56657 and 7777 CLOSED externally (both bind 127.0.0.1 only)
+#   - ALLOW ephemeral UDP ports for live777 v0.10.2 WebRTC ICE UDP media
+#     (`ice_udp_addrs = ["auto"]` binds `<host_ip>:0` per peer using Linux
+#     `net.ipv4.ip_local_port_range`, default UDP 32768-60999)
+#   - KEEP TCP 56657 and 7777 CLOSED externally (both bind 127.0.0.1 only)
 
 services:
   live777:

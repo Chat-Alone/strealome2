@@ -748,17 +748,45 @@ export class BroadcastPanel {
 
     async _releaseStalePreview({ sessionGen, stopVideo = false, stopMic = false, acquiredStream = null } = {}) {
         if (this.capture?.isBroadcasting) return;
-        if (!this._isPreviewSessionValid(sessionGen)) {
+
+        // Only tear down the entire preview if the modal is closed or off the browser tab
+        // (never clobber a newer reopened preview session when an older sessionGen resolves late).
+        if (!this.isOpen() || this.activeTab !== 'browser') {
             await this.capture?.stopPreviewOnly();
             this._setPreviewStream(null);
             return;
         }
-        if (stopVideo && (!acquiredStream || this.capture?.getPreviewVideoStream() === acquiredStream)) {
-            this.capture?.stopPreviewVideo();
-            this._setPreviewStream(null);
+
+        const stopStreamTracks = (stream) => {
+            if (!stream) return;
+            for (const track of stream.getTracks()) {
+                try {
+                    track.stop();
+                } catch {
+                    // ignore already-stopped track
+                }
+            }
+        };
+
+        if (stopVideo) {
+            if (acquiredStream && this.capture?.getPreviewVideoStream() === acquiredStream) {
+                this.capture.stopPreviewVideo();
+                this._setPreviewStream(null);
+            } else if (!acquiredStream && sessionGen === this._previewSessionGen) {
+                this.capture?.stopPreviewVideo();
+                this._setPreviewStream(null);
+            } else {
+                stopStreamTracks(acquiredStream);
+            }
         }
-        if (stopMic && (!acquiredStream || this.capture?.micStream === acquiredStream)) {
-            this.capture?.stopMicPreview();
+        if (stopMic) {
+            if (acquiredStream && this.capture?.micStream === acquiredStream) {
+                this.capture.stopMicPreview();
+            } else if (!acquiredStream && sessionGen === this._previewSessionGen) {
+                this.capture?.stopMicPreview();
+            } else {
+                stopStreamTracks(acquiredStream);
+            }
         }
     }
 
