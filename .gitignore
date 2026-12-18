@@ -22,3 +22,6 @@ target/
 
 # For Windows Platform
 sqlite3.lib
+
+# Local git worktrees
+.worktrees/
