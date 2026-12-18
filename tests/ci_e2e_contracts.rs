@@ -530,6 +530,18 @@ fn validate_ci_workflow(ci_raw: &str, compose_raw: &str) -> Result<(), String> {
         }
     }
 
+    if !has_yaml_key_value(docker_job, "provenance", "false") {
+        return Err(
+            "`docker-acr` job must set `provenance: false` for Aliyun ACR manifest compatibility"
+                .into(),
+        );
+    }
+    if !has_yaml_key_value(docker_job, "sbom", "false") {
+        return Err(
+            "`docker-acr` job must set `sbom: false` for Aliyun ACR manifest compatibility".into(),
+        );
+    }
+
     check_run_blocks_no_secrets_expr(ci_raw)?;
 
     let ci_images = extract_and_validate_live777_images(&ci, ".github/workflows/ci.yml")?;

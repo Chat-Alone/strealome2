@@ -257,5 +257,7 @@ jobs:
           platforms: linux/amd64
           push: ${{ steps.meta.outputs.push_enabled == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}
