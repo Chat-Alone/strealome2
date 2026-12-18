@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 fn repo_path(rel: &str) -> PathBuf {
@@ -27,6 +27,73 @@ fn extract_live777_images(src: &str) -> Vec<String> {
     images
 }
 
+/// Strips YAML `#` comments while preserving quoted strings.
+fn strip_yaml_comments(yaml: &str) -> String {
+    let mut out = String::with_capacity(yaml.len());
+    for line in yaml.lines() {
+        let mut in_single = false;
+        let mut in_double = false;
+        let mut escaped = false;
+        let mut cut = line.len();
+        let bytes = line.as_bytes();
+        for (idx, ch) in line.char_indices() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if in_double {
+                if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_double = false;
+                }
+            } else if in_single {
+                if ch == '\'' {
+                    in_single = false;
+                }
+            } else {
+                match ch {
+                    '\'' => in_single = true,
+                    '"' => in_double = true,
+                    '#' if idx == 0 || bytes[idx - 1].is_ascii_whitespace() => {
+                        cut = idx;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out.push_str(line[..cut].trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+fn ends_quoted_scalar(text: &str, quote: char) -> bool {
+    let mut chars = text.chars().peekable();
+    let mut open = false;
+    while let Some(ch) = chars.next() {
+        if !open {
+            if ch == quote {
+                open = true;
+            }
+            continue;
+        }
+        if quote == '"' && ch == '\\' {
+            let _ = chars.next();
+        } else if quote == '\'' && ch == '\'' {
+            if chars.peek() == Some(&'\'') {
+                let _ = chars.next();
+            } else {
+                open = false;
+            }
+        } else if ch == quote {
+            open = false;
+        }
+    }
+    !open
+}
+
 fn extract_yaml_run_blocks(yaml: &str) -> Vec<String> {
     let mut blocks = Vec::new();
     let lines: Vec<&str> = yaml.lines().collect();
@@ -36,17 +103,18 @@ fn extract_yaml_run_blocks(yaml: &str) -> Vec<String> {
         let line = lines[i];
         let indent = line.len() - line.trim_start_matches(' ').len();
         let trimmed = line.trim_start_matches(' ');
-        let (key_indent, after_dash) = if let Some(rest) = trimmed.strip_prefix("- ") {
+        let (is_seq_item, map_indent, after_dash) = if let Some(rest) = trimmed.strip_prefix("- ") {
             let extra = rest.len() - rest.trim_start_matches(' ').len();
-            (indent + 2 + extra, rest.trim_start_matches(' '))
+            (true, indent + 2 + extra, rest.trim_start_matches(' '))
         } else {
-            (indent, trimmed)
+            (false, indent, trimmed)
         };
 
         if let Some(after_run) = after_dash.strip_prefix("run:") {
             let inline = after_run.trim();
             if inline.is_empty() || inline.starts_with('|') || inline.starts_with('>') {
                 let mut block = String::new();
+                let mut threshold: Option<usize> = None;
                 i += 1;
                 while i < lines.len() {
                     let next = lines[i];
@@ -56,7 +124,14 @@ fn extract_yaml_run_blocks(yaml: &str) -> Vec<String> {
                         continue;
                     }
                     let next_indent = next.len() - next.trim_start_matches(' ').len();
-                    if next_indent <= key_indent {
+                    let min_indent = *threshold.get_or_insert_with(|| {
+                        if is_seq_item && next_indent > indent && next_indent <= map_indent {
+                            indent
+                        } else {
+                            map_indent
+                        }
+                    });
+                    if next_indent <= min_indent {
                         break;
                     }
                     block.push_str(next.trim_start());
@@ -64,6 +139,17 @@ fn extract_yaml_run_blocks(yaml: &str) -> Vec<String> {
                     i += 1;
                 }
                 blocks.push(block);
+                continue;
+            } else if inline.starts_with('"') || inline.starts_with('\'') {
+                let quote = inline.chars().next().unwrap();
+                let mut scalar = inline.to_string();
+                i += 1;
+                while !ends_quoted_scalar(&scalar, quote) && i < lines.len() {
+                    scalar.push('\n');
+                    scalar.push_str(lines[i]);
+                    i += 1;
+                }
+                blocks.push(scalar);
                 continue;
             } else {
                 blocks.push(inline.to_string());
@@ -75,45 +161,30 @@ fn extract_yaml_run_blocks(yaml: &str) -> Vec<String> {
     blocks
 }
 
-#[test]
-fn test_ci_workflow_replaces_legacy_and_wires_acr_and_e2e() {
-    assert!(
-        !repo_path(".github/workflows/ci-cd.yml").exists(),
-        ".github/workflows/ci-cd.yml must be deleted"
-    );
-
-    let ci = read_repo_file(".github/workflows/ci.yml");
-
-    for required in [
-        "rust-test",
-        "e2e",
-        "docker-acr",
-        "needs: [rust-test]",
-        "needs: [rust-test, e2e]",
-        "E2E_REQUIRE_LIVEION",
-        "push_image",
-        "ALIYUN_ACR_ADDR_PREFIX",
-        "STREALOME_2_ALIYUN_ACR_REPO_NAME",
-        "ALIYUN_ACR_USERNAME",
-        "ALIYUN_ACR_PASSWORD",
-        "tr '[:upper:]' '[:lower:]'",
-    ] {
-        assert!(
-            ci.contains(required),
-            ".github/workflows/ci.yml must contain `{required}`"
-        );
+fn expr_references_secrets(expr: &str) -> bool {
+    let bytes = expr.as_bytes();
+    let needle = b"secrets";
+    let mut offset = 0;
+    while let Some(rel) = expr[offset..].find("secrets") {
+        let start = offset + rel;
+        let end = start + needle.len();
+        let before_ok = start == 0
+            || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
+        let after_ok =
+            end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
+        if before_ok && after_ok {
+            return true;
+        }
+        offset = end;
     }
+    false
+}
 
-    assert!(
-        !ci.contains("actions-rs/toolchain"),
-        ".github/workflows/ci.yml must not use deprecated actions-rs/toolchain"
-    );
-
-    let run_blocks = extract_yaml_run_blocks(&ci);
-    assert!(
-        !run_blocks.is_empty(),
-        ".github/workflows/ci.yml must contain run: steps"
-    );
+fn check_run_blocks_no_secrets_expr(yaml: &str) -> Result<(), String> {
+    let run_blocks = extract_yaml_run_blocks(yaml);
+    if run_blocks.is_empty() {
+        return Err("workflow must contain at least one run: step".to_string());
+    }
     for block in &run_blocks {
         let mut rest = block.as_str();
         while let Some(open) = rest.find("${{") {
@@ -122,39 +193,229 @@ fn test_ci_workflow_replaces_legacy_and_wires_acr_and_e2e() {
                 Some(close) => &after_open[..close],
                 None => after_open,
             };
-            assert!(
-                !expr.contains("secrets."),
-                "ci.yml run: block must not interpolate GitHub secrets directly in shell script: ${{{{ {expr} }}}}"
-            );
+            if expr_references_secrets(expr) {
+                return Err(format!(
+                    "run: block must not interpolate GitHub secrets directly in shell script: ${{{{ {expr} }}}}"
+                ));
+            }
             rest = &after_open[expr.len()..];
         }
-        assert!(
-            !block.contains("secrets."),
-            "ci.yml run: block must not reference secrets.* directly:\n{block}"
-        );
+    }
+    Ok(())
+}
+
+fn extract_jobs_sections(yaml_no_comments: &str) -> BTreeMap<String, String> {
+    let mut jobs = BTreeMap::new();
+    let lines: Vec<&str> = yaml_no_comments.lines().collect();
+    let Some(jobs_idx) = lines.iter().position(|l| l.trim() == "jobs:") else {
+        return jobs;
+    };
+
+    let mut i = jobs_idx + 1;
+    let mut job_indent: Option<usize> = None;
+    let mut current_name: Option<String> = None;
+    let mut current_body = String::new();
+
+    while i < lines.len() {
+        let line = lines[i];
+        if line.trim().is_empty() {
+            if current_name.is_some() {
+                current_body.push('\n');
+            }
+            i += 1;
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if indent == 0 {
+            break;
+        }
+        let j_indent = *job_indent.get_or_insert(indent);
+        if indent == j_indent {
+            if let Some(prev_name) = current_name.take() {
+                jobs.insert(prev_name, std::mem::take(&mut current_body));
+            }
+            let trimmed = line.trim();
+            if let Some(name) = trimmed.strip_suffix(':') {
+                current_name = Some(name.trim().to_string());
+            }
+        } else if indent > j_indent && current_name.is_some() {
+            current_body.push_str(line);
+            current_body.push('\n');
+        }
+        i += 1;
     }
 
-    let compose = read_repo_file("deploy/docker-compose.yml");
+    if let Some(prev_name) = current_name.take() {
+        jobs.insert(prev_name, current_body);
+    }
+    jobs
+}
+
+fn extract_job_needs(job_body: &str) -> Vec<String> {
+    let lines: Vec<&str> = job_body.lines().collect();
+    let mut needs = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if let Some(after) = trimmed.strip_prefix("needs:") {
+            let needs_indent = line.len() - line.trim_start_matches(' ').len();
+            let val = after.trim();
+            if let Some(inner) = val.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                for item in inner.split(',') {
+                    let clean = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                    if !clean.is_empty() {
+                        needs.push(clean.to_string());
+                    }
+                }
+            } else if !val.is_empty() {
+                let clean = val.trim_matches(|c| c == '"' || c == '\'');
+                if !clean.is_empty() {
+                    needs.push(clean.to_string());
+                }
+            } else {
+                for next in &lines[idx + 1..] {
+                    if next.trim().is_empty() {
+                        continue;
+                    }
+                    let next_indent = next.len() - next.trim_start_matches(' ').len();
+                    if next_indent <= needs_indent {
+                        break;
+                    }
+                    if let Some(item) = next.trim().strip_prefix("- ") {
+                        let clean = item.trim().trim_matches(|c| c == '"' || c == '\'');
+                        if !clean.is_empty() {
+                            needs.push(clean.to_string());
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+    needs
+}
+
+fn has_yaml_key_value(yaml_no_comments: &str, key: &str, expected_value: &str) -> bool {
+    let prefix = format!("{key}:");
+    yaml_no_comments.lines().any(|line| {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(&prefix) else {
+            return false;
+        };
+        let clean = rest.trim().trim_matches(|c| c == '"' || c == '\'');
+        clean == expected_value
+    })
+}
+
+fn contains_secrets_binding(yaml_no_comments: &str, secret_name: &str) -> bool {
+    let expected = format!("secrets.{secret_name}");
+    let mut rest = yaml_no_comments;
+    while let Some(open) = rest.find("${{") {
+        let after_open = &rest[open + 3..];
+        let Some(close) = after_open.find("}}") else {
+            break;
+        };
+        let expr = &after_open[..close];
+        if expr.split_whitespace().collect::<String>().contains(&expected) {
+            return true;
+        }
+        rest = &after_open[close + 2..];
+    }
+    false
+}
+
+fn validate_ci_workflow(ci_raw: &str, compose_raw: &str) -> Result<(), String> {
+    let ci = strip_yaml_comments(ci_raw);
+    let compose = strip_yaml_comments(compose_raw);
+
+    if ci.contains("actions-rs/toolchain") {
+        return Err(".github/workflows/ci.yml must not use deprecated actions-rs/toolchain".into());
+    }
+    if !ci.contains("push_image") {
+        return Err(".github/workflows/ci.yml must define push_image workflow_dispatch input".into());
+    }
+    if !ci.contains("tr '[:upper:]' '[:lower:]'") {
+        return Err(".github/workflows/ci.yml must lowercase ACR image/registry names".into());
+    }
+
+    let jobs = extract_jobs_sections(&ci);
+    if !jobs.contains_key("rust-test") {
+        return Err(".github/workflows/ci.yml must define `rust-test` job".into());
+    }
+    let e2e_job = jobs
+        .get("e2e")
+        .ok_or_else(|| ".github/workflows/ci.yml must define `e2e` job".to_string())?;
+    let docker_job = jobs
+        .get("docker-acr")
+        .ok_or_else(|| ".github/workflows/ci.yml must define `docker-acr` job".to_string())?;
+
+    let e2e_needs = extract_job_needs(e2e_job);
+    if e2e_needs != ["rust-test"] {
+        return Err(format!(
+            "`e2e` job must have `needs: [rust-test]`, got {e2e_needs:?}"
+        ));
+    }
+
+    let docker_needs = extract_job_needs(docker_job);
+    if docker_needs != ["rust-test", "e2e"] {
+        return Err(format!(
+            "`docker-acr` job must have `needs: [rust-test, e2e]`, got {docker_needs:?}"
+        ));
+    }
+
+    if !has_yaml_key_value(e2e_job, "E2E_REQUIRE_LIVEION", "1") {
+        return Err("`e2e` job must set `E2E_REQUIRE_LIVEION: \"1\"`".into());
+    }
+
+    for secret in [
+        "ALIYUN_ACR_ADDR_PREFIX",
+        "STREALOME_2_ALIYUN_ACR_REPO_NAME",
+        "ALIYUN_ACR_USERNAME",
+        "ALIYUN_ACR_PASSWORD",
+    ] {
+        if !contains_secrets_binding(docker_job, secret) {
+            return Err(format!(
+                "`docker-acr` job must bind `${{{{ secrets.{secret} }}}}`"
+            ));
+        }
+    }
+
+    check_run_blocks_no_secrets_expr(ci_raw)?;
+
     let ci_images = extract_live777_images(&ci);
     let compose_images = extract_live777_images(&compose);
-    assert!(
-        !ci_images.is_empty(),
-        ".github/workflows/ci.yml must pin a ghcr.io/binbat/live777-server:<tag> image"
-    );
-    assert!(
-        !compose_images.is_empty(),
-        "deploy/docker-compose.yml must pin a ghcr.io/binbat/live777-server:<tag> image"
-    );
+    if ci_images.is_empty() {
+        return Err(".github/workflows/ci.yml must pin ghcr.io/binbat/live777-server:<tag>".into());
+    }
+    if compose_images.is_empty() {
+        return Err("deploy/docker-compose.yml must pin ghcr.io/binbat/live777-server:<tag>".into());
+    }
     for img in &ci_images {
         let tag = img
             .strip_prefix("ghcr.io/binbat/live777-server:")
             .unwrap_or("");
-        assert!(!tag.is_empty(), "live777 image tag in ci.yml must be non-empty");
+        if tag.is_empty() {
+            return Err("live777 image tag in ci.yml must be non-empty".into());
+        }
     }
-    assert_eq!(
-        ci_images, compose_images,
-        "live777-server image tag in .github/workflows/ci.yml must match deploy/docker-compose.yml verbatim"
+    if ci_images != compose_images {
+        return Err(format!(
+            "live777-server image tag in ci.yml ({ci_images:?}) must match deploy/docker-compose.yml ({compose_images:?})"
+        ));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn test_ci_workflow_replaces_legacy_and_wires_acr_and_e2e() {
+    assert!(
+        !repo_path(".github/workflows/ci-cd.yml").exists(),
+        ".github/workflows/ci-cd.yml must be deleted"
     );
+
+    let ci = read_repo_file(".github/workflows/ci.yml");
+    let compose = read_repo_file("deploy/docker-compose.yml");
+    validate_ci_workflow(&ci, &compose).unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]
@@ -195,46 +456,6 @@ fn test_e2e_live777_config_and_dockerignore_hygiene() {
     );
 }
 
-fn strip_js_comments(src: &str) -> String {
-    let mut out = String::with_capacity(src.len());
-    let bytes = src.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\'' || bytes[i] == b'"' || bytes[i] == b'`' {
-            let quote = bytes[i];
-            out.push(quote as char);
-            i += 1;
-            while i < bytes.len() {
-                let ch = src[i..].chars().next().unwrap();
-                out.push(ch);
-                i += ch.len_utf8();
-                if ch == '\\' && i < bytes.len() {
-                    let esc = src[i..].chars().next().unwrap();
-                    out.push(esc);
-                    i += esc.len_utf8();
-                } else if ch as u32 == quote as u32 {
-                    break;
-                }
-            }
-        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-        } else {
-            let ch = src[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    out
-}
-
 fn collect_html_ids(html: &str) -> HashSet<String> {
     let mut ids = HashSet::new();
     let bytes = html.as_bytes();
@@ -265,8 +486,253 @@ fn collect_html_ids(html: &str) -> HashSet<String> {
     ids
 }
 
+fn is_regex_preceding_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        "return"
+            | "throw"
+            | "case"
+            | "default"
+            | "typeof"
+            | "void"
+            | "delete"
+            | "await"
+            | "yield"
+            | "in"
+            | "instanceof"
+            | "new"
+            | "of"
+            | "else"
+            | "do"
+    )
+}
+
+struct JsLexOutput {
+    code_without_comments: String,
+    string_literals: Vec<String>,
+}
+
+fn skip_regex_literal(src: &str, mut i: usize, code_out: &mut String) -> usize {
+    let bytes = src.as_bytes();
+    code_out.push('/');
+    let mut in_char_class = false;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let esc = src[i + 1..].chars().next().unwrap();
+            code_out.push('\\');
+            code_out.push(esc);
+            i += 1 + esc.len_utf8();
+        } else if bytes[i] == b'[' {
+            in_char_class = true;
+            code_out.push('[');
+            i += 1;
+        } else if bytes[i] == b']' && in_char_class {
+            in_char_class = false;
+            code_out.push(']');
+            i += 1;
+        } else if bytes[i] == b'/' && !in_char_class {
+            code_out.push('/');
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                code_out.push(bytes[i] as char);
+                i += 1;
+            }
+            return i;
+        } else if bytes[i] == b'\n' {
+            return i;
+        } else {
+            let ch = src[i..].chars().next().unwrap();
+            code_out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    i
+}
+
+fn lex_quoted_string(
+    src: &str,
+    mut i: usize,
+    quote: u8,
+    code_out: &mut String,
+    literals: &mut Vec<String>,
+) -> usize {
+    let bytes = src.as_bytes();
+    code_out.push(quote as char);
+    let mut buf = String::new();
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let esc = src[i + 1..].chars().next().unwrap();
+            code_out.push('\\');
+            code_out.push(esc);
+            buf.push('\\');
+            buf.push(esc);
+            i += 1 + esc.len_utf8();
+        } else if bytes[i] == quote {
+            code_out.push(quote as char);
+            if !buf.is_empty() {
+                literals.push(buf);
+            }
+            return i + 1;
+        } else {
+            let ch = src[i..].chars().next().unwrap();
+            code_out.push(ch);
+            buf.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    if !buf.is_empty() {
+        literals.push(buf);
+    }
+    i
+}
+
+fn lex_template_literal(
+    src: &str,
+    mut i: usize,
+    code_out: &mut String,
+    literals: &mut Vec<String>,
+) -> usize {
+    let bytes = src.as_bytes();
+    code_out.push('`');
+    let mut chunk = String::new();
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let esc = src[i + 1..].chars().next().unwrap();
+            code_out.push('\\');
+            code_out.push(esc);
+            chunk.push('\\');
+            chunk.push(esc);
+            i += 1 + esc.len_utf8();
+        } else if bytes[i] == b'`' {
+            code_out.push('`');
+            if !chunk.is_empty() {
+                literals.push(chunk);
+            }
+            return i + 1;
+        } else if i + 1 < bytes.len() && bytes[i] == b'$' && bytes[i + 1] == b'{' {
+            if !chunk.is_empty() {
+                literals.push(std::mem::take(&mut chunk));
+            }
+            code_out.push_str("${");
+            i = lex_js_ts_scope(src, i + 2, true, code_out, literals);
+        } else {
+            let ch = src[i..].chars().next().unwrap();
+            code_out.push(ch);
+            chunk.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    if !chunk.is_empty() {
+        literals.push(chunk);
+    }
+    i
+}
+
+fn lex_js_ts_scope(
+    src: &str,
+    mut i: usize,
+    stop_on_close_brace: bool,
+    code_out: &mut String,
+    literals: &mut Vec<String>,
+) -> usize {
+    let bytes = src.as_bytes();
+    let mut brace_depth = if stop_on_close_brace { 1usize } else { 0usize };
+    let mut can_start_regex = true;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\'' || b == b'"' {
+            i = lex_quoted_string(src, i + 1, b, code_out, literals);
+            can_start_regex = false;
+        } else if b == b'`' {
+            i = lex_template_literal(src, i + 1, code_out, literals);
+            can_start_regex = false;
+        } else if i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            code_out.push(' ');
+        } else if b == b'/' {
+            if can_start_regex {
+                i = skip_regex_literal(src, i + 1, code_out);
+                can_start_regex = false;
+            } else {
+                code_out.push('/');
+                i += 1;
+                can_start_regex = true;
+            }
+        } else if b == b'{' {
+            code_out.push('{');
+            if stop_on_close_brace {
+                brace_depth += 1;
+            }
+            i += 1;
+            can_start_regex = true;
+        } else if b == b'}' {
+            code_out.push('}');
+            i += 1;
+            if stop_on_close_brace {
+                brace_depth -= 1;
+                if brace_depth == 0 {
+                    return i;
+                }
+            }
+            can_start_regex = false;
+        } else if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
+                i += 1;
+            }
+            let ident = &src[start..i];
+            code_out.push_str(ident);
+            can_start_regex = is_regex_preceding_keyword(ident);
+        } else if b.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+            code_out.push_str(&src[start..i]);
+            can_start_regex = false;
+        } else if b.is_ascii_whitespace() {
+            code_out.push(b as char);
+            i += 1;
+        } else {
+            let ch = src[i..].chars().next().unwrap();
+            code_out.push(ch);
+            i += ch.len_utf8();
+            can_start_regex = matches!(
+                ch,
+                '(' | '[' | ',' | ';' | ':' | '?' | '=' | '!' | '&' | '|' | '^' | '~' | '+' | '-' | '*' | '%' | '<' | '>'
+            );
+        }
+    }
+    i
+}
+
+fn lex_js_ts(src: &str) -> JsLexOutput {
+    let mut code_without_comments = String::with_capacity(src.len());
+    let mut string_literals = Vec::new();
+    lex_js_ts_scope(src, 0, false, &mut code_without_comments, &mut string_literals);
+    JsLexOutput {
+        code_without_comments,
+        string_literals,
+    }
+}
+
 fn collect_js_assigned_ids(js_src: &str) -> HashSet<String> {
-    let stripped = strip_js_comments(js_src);
+    let stripped = lex_js_ts(js_src).code_without_comments;
     let mut ids = HashSet::new();
     let mut search_from = 0;
     while let Some(rel_idx) = stripped[search_from..].find(".id") {
@@ -296,114 +762,8 @@ fn collect_js_assigned_ids(js_src: &str) -> HashSet<String> {
     ids
 }
 
-fn parse_template_literal(
-    src: &str,
-    mut i: usize,
-    out: &mut Vec<String>,
-) -> usize {
-    let bytes = src.as_bytes();
-    let mut chunk = String::new();
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            let esc = src[i + 1..].chars().next().unwrap();
-            chunk.push('\\');
-            chunk.push(esc);
-            i += 1 + esc.len_utf8();
-        } else if bytes[i] == b'`' {
-            if !chunk.is_empty() {
-                out.push(chunk);
-            }
-            return i + 1;
-        } else if i + 1 < bytes.len() && bytes[i] == b'$' && bytes[i + 1] == b'{' {
-            if !chunk.is_empty() {
-                out.push(std::mem::take(&mut chunk));
-            }
-            i += 2;
-            let mut depth = 1usize;
-            while i < bytes.len() && depth > 0 {
-                match bytes[i] {
-                    b'\'' | b'"' => {
-                        let quote = bytes[i];
-                        i = parse_quoted_string(src, i + 1, quote, out);
-                    }
-                    b'`' => {
-                        i = parse_template_literal(src, i + 1, out);
-                    }
-                    b'{' => {
-                        depth += 1;
-                        i += 1;
-                    }
-                    b'}' => {
-                        depth -= 1;
-                        i += 1;
-                    }
-                    _ => {
-                        let ch = src[i..].chars().next().unwrap();
-                        i += ch.len_utf8();
-                    }
-                }
-            }
-        } else {
-            let ch = src[i..].chars().next().unwrap();
-            chunk.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    if !chunk.is_empty() {
-        out.push(chunk);
-    }
-    i
-}
-
-fn parse_quoted_string(src: &str, mut i: usize, quote: u8, out: &mut Vec<String>) -> usize {
-    let bytes = src.as_bytes();
-    let mut buf = String::new();
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            let esc = src[i + 1..].chars().next().unwrap();
-            buf.push('\\');
-            buf.push(esc);
-            i += 1 + esc.len_utf8();
-        } else if bytes[i] == quote {
-            if !buf.is_empty() {
-                out.push(buf);
-            }
-            return i + 1;
-        } else {
-            let ch = src[i..].chars().next().unwrap();
-            buf.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    if !buf.is_empty() {
-        out.push(buf);
-    }
-    i
-}
-
 fn extract_string_literals(src: &str) -> Vec<String> {
-    let stripped = strip_js_comments(src);
-    let bytes = stripped.as_bytes();
-    let mut literals = Vec::new();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\'' | b'"' => {
-                let quote = bytes[i];
-                i = parse_quoted_string(&stripped, i + 1, quote, &mut literals);
-            }
-            b'`' => {
-                i = parse_template_literal(&stripped, i + 1, &mut literals);
-            }
-            _ => {
-                let ch = stripped[i..].chars().next().unwrap();
-                i += ch.len_utf8();
-            }
-        }
-    }
-
-    literals
+    lex_js_ts(src).string_literals
 }
 
 fn extract_css_id_selectors(text: &str) -> Vec<String> {
@@ -535,5 +895,132 @@ fn test_e2e_spec_dom_id_selectors_exist_in_frontend_html() {
         missing.is_empty(),
         "E2E specs reference DOM #id selector(s) missing from frontend/*.html and frontend/public/js/*.js:\n{}",
         missing.join("\n")
+    );
+}
+
+#[test]
+fn test_parser_edge_case_regex_literal_before_selector() {
+    let sample = r#"
+        await expect(page.locator('#obsWhipUrlBlock')).toHaveAttribute('data-copy', /\/rtc\/whip\//); await page.locator('#afterRegex').click();
+        await page.waitForURL(/\/share\/[^/]+/, { timeout: 1000 }); page.locator('#afterCharClassRegex');
+        const reWithQuoteAndComment = /['"/*]/; page.locator('#afterTrickyRegex');
+        const ratio = 10 / 2; page.locator('#afterDivision');
+    "#;
+    let extracted: Vec<String> = extract_string_literals(sample)
+        .into_iter()
+        .flat_map(|lit| extract_css_id_selectors(&lit))
+        .collect();
+    for expected in [
+        "obsWhipUrlBlock",
+        "afterRegex",
+        "afterCharClassRegex",
+        "afterTrickyRegex",
+        "afterDivision",
+    ] {
+        assert!(
+            extracted.contains(&expected.to_string()),
+            "expected selector `#{expected}` after regex/division, got {extracted:?}"
+        );
+    }
+}
+
+#[test]
+fn test_parser_edge_case_template_literal_nested_quotes_and_backticks() {
+    let sample = r#"
+        const a = `${fn("`")}#afterQuoteBacktick`;
+        const b = `${`nested`}#afterNestedTemplate`;
+        const c = `${fn('#insideExpr')} #outsideExpr`;
+    "#;
+    let extracted: Vec<String> = extract_string_literals(sample)
+        .into_iter()
+        .flat_map(|lit| extract_css_id_selectors(&lit))
+        .collect();
+    for expected in [
+        "afterQuoteBacktick",
+        "afterNestedTemplate",
+        "insideExpr",
+        "outsideExpr",
+    ] {
+        assert!(
+            extracted.contains(&expected.to_string()),
+            "expected selector `#{expected}` from nested template literal, got {extracted:?}"
+        );
+    }
+}
+
+#[test]
+fn test_parser_edge_case_yaml_run_blocks_and_secrets_hygiene() {
+    let dash_indented_secret = "\
+jobs:
+  docker-acr:
+    steps:
+      - run: |
+       echo ${{ secrets.ALIYUN_ACR_PASSWORD }}
+";
+    let blocks = extract_yaml_run_blocks(dash_indented_secret);
+    assert_eq!(blocks.len(), 1);
+    assert!(
+        blocks[0].contains("secrets.ALIYUN_ACR_PASSWORD"),
+        "must capture `- run: |` body indented 1 space deeper than `-`"
+    );
+    assert!(
+        check_run_blocks_no_secrets_expr(dash_indented_secret).is_err(),
+        "must reject `${{{{ secrets.* }}}}` inside `- run: |` indented 1 space deeper than `-`"
+    );
+
+    let multiline_quoted_secret = "\
+jobs:
+  docker-acr:
+    steps:
+      - run: \"echo ok &&
+          echo ${{ secrets.ALIYUN_ACR_PASSWORD }}\"
+";
+    assert!(
+        check_run_blocks_no_secrets_expr(multiline_quoted_secret).is_err(),
+        "must reject `${{{{ secrets.* }}}}` in multi-line quoted `run:` scalar"
+    );
+
+    let shell_comment_only = "\
+jobs:
+  docker-acr:
+    steps:
+      - run: |
+          # Note: check secrets.txt in vault
+          echo done
+";
+    assert!(
+        check_run_blocks_no_secrets_expr(shell_comment_only).is_ok(),
+        "plain shell comment mentioning `secrets.` must not false-fail"
+    );
+}
+
+#[test]
+fn test_ci_validator_rejects_bad_liveion_flag_and_wrong_needs() {
+    let valid_ci = read_repo_file(".github/workflows/ci.yml");
+    let valid_compose = read_repo_file("deploy/docker-compose.yml");
+    assert!(validate_ci_workflow(&valid_ci, &valid_compose).is_ok());
+
+    let bad_liveion = valid_ci.replace(r#"E2E_REQUIRE_LIVEION: "1""#, r#"E2E_REQUIRE_LIVEION: "0""#);
+    assert!(
+        validate_ci_workflow(&bad_liveion, &valid_compose).is_err(),
+        "must reject E2E_REQUIRE_LIVEION: \"0\""
+    );
+
+    let commented_liveion = valid_ci.replace(r#"E2E_REQUIRE_LIVEION: "1""#, r#"# E2E_REQUIRE_LIVEION: "1""#);
+    assert!(
+        validate_ci_workflow(&commented_liveion, &valid_compose).is_err(),
+        "must reject commented-out E2E_REQUIRE_LIVEION"
+    );
+
+    let wrong_needs = valid_ci.replace("needs: [rust-test, e2e]", "needs: [rust-test]");
+    assert!(
+        validate_ci_workflow(&wrong_needs, &valid_compose).is_err(),
+        "must reject docker-acr missing `e2e` in `needs:`"
+    );
+
+    let missing_secret_binding = valid_ci.replace("${{ secrets.ALIYUN_ACR_PASSWORD }}", "hardcoded");
+    assert!(
+        validate_ci_workflow(&missing_secret_binding, &valid_compose).is_err(),
+        "must reject missing secrets.ALIYUN_ACR_PASSWORD binding"
     );
 }
