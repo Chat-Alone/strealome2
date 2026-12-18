@@ -1,0 +1,258 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      push_image:
+        description: "Push Docker image to Aliyun ACR"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust-test:
+    name: Rust Check & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cargo check all targets
+        run: cargo check --all-targets
+
+      - name: Run Rust test suite
+        run: cargo test
+
+      - name: Build strealome binary
+        run: cargo build --bin strealome
+
+      - name: Upload strealome binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: strealome-bin
+          path: target/debug/strealome
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e:
+    name: Playwright E2E (P2P + live777 SFU + OBS WHIP)
+    needs: [rust-test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download strealome binary artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: strealome-bin
+          path: target/debug
+
+      - name: Make strealome binary executable
+        run: |
+          chmod +x target/debug/strealome
+          test -x target/debug/strealome
+
+      - name: Start live777 SFU container and wait until healthy
+        run: |
+          docker rm -f live777-e2e >/dev/null 2>&1 || true
+          docker run -d \
+            --name live777-e2e \
+            --network host \
+            -v "$PWD/e2e/live777.ci.toml:/etc/live777/live777.toml:ro" \
+            ghcr.io/binbat/live777-server:0.10.2 \
+            live777 -c /etc/live777/live777.toml
+
+          for _ in $(seq 1 30); do
+            if curl -fsS -H "Authorization: Bearer ci-liveion-secret" \
+              "http://127.0.0.1:7777/api/streams" >/dev/null 2>&1; then
+              echo "live777 SFU is healthy"
+              exit 0
+            fi
+            if docker inspect -f '{{.State.Status}}' live777-e2e 2>/dev/null | grep -qE '^(exited|dead)$'; then
+              echo "live777-e2e container exited prematurely" >&2
+              docker logs live777-e2e || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "live777 SFU failed to become healthy within 30s" >&2
+          docker logs live777-e2e || true
+          exit 1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install E2E dependencies
+        working-directory: e2e
+        run: bun install --frozen-lockfile
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('e2e/bun.lock') }}
+
+      - name: Install Playwright Chromium and OS dependencies
+        working-directory: e2e
+        run: bunx playwright install --with-deps chromium
+
+      - name: Typecheck E2E suite
+        working-directory: e2e
+        run: bun run typecheck
+
+      - name: Run Playwright E2E tests
+        working-directory: e2e
+        env:
+          E2E_REQUIRE_LIVEION: "1"
+          E2E_STREALOME_BIN: ${{ github.workspace }}/target/debug/strealome
+          E2E_LIVEION_URL: "http://127.0.0.1:7777"
+          E2E_LIVEION_SECRET: "ci-liveion-secret"
+        run: bun run test
+
+      - name: Save live777 logs and stop container
+        if: always()
+        run: |
+          mkdir -p e2e/test-results
+          docker logs live777-e2e > e2e/test-results/live777.log 2>&1 || true
+          docker rm -f live777-e2e || true
+
+      - name: Upload E2E failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-diagnostics
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+  docker-acr:
+    name: Docker Build & Aliyun ACR Publish
+    needs: [rust-test, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute Docker image metadata and publish policy
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          GIT_REF_NAME: ${{ github.ref_name }}
+          GIT_SHA: ${{ github.sha }}
+          INPUT_PUSH_IMAGE: ${{ inputs.push_image }}
+          ALIYUN_ACR_ADDR_PREFIX: ${{ secrets.ALIYUN_ACR_ADDR_PREFIX }}
+          STREALOME_2_ALIYUN_ACR_REPO_NAME: ${{ secrets.STREALOME_2_ALIYUN_ACR_REPO_NAME }}
+          ALIYUN_ACR_USERNAME: ${{ secrets.ALIYUN_ACR_USERNAME }}
+          ALIYUN_ACR_PASSWORD: ${{ secrets.ALIYUN_ACR_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          PUSH_ENABLED="false"
+          if [ "${EVENT_NAME}" = "push" ] && { [ "${GIT_REF}" = "refs/heads/main" ] || [[ "${GIT_REF}" == refs/tags/v* ]]; }; then
+            PUSH_ENABLED="true"
+          elif [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_PUSH_IMAGE}" = "true" ]; then
+            PUSH_ENABLED="true"
+          fi
+
+          PREFIX="$(printf '%s' "${ALIYUN_ACR_ADDR_PREFIX:-}" | tr -d '[:space:]')"
+          REPO="$(printf '%s' "${STREALOME_2_ALIYUN_ACR_REPO_NAME:-}" | tr -d '[:space:]')"
+          PREFIX="${PREFIX%/}"
+          REPO="${REPO#/}"
+          REPO="${REPO%/}"
+          SHORT_SHA="${GIT_SHA:0:7}"
+
+          if [ "${PUSH_ENABLED}" = "true" ]; then
+            MISSING_SECRETS=""
+            for VAR_NAME in ALIYUN_ACR_ADDR_PREFIX STREALOME_2_ALIYUN_ACR_REPO_NAME ALIYUN_ACR_USERNAME ALIYUN_ACR_PASSWORD; do
+              VAL="${!VAR_NAME:-}"
+              if [ -z "${VAL//[[:space:]]/}" ]; then
+                MISSING_SECRETS="${MISSING_SECRETS} ${VAR_NAME}"
+              fi
+            done
+            if [ -n "${MISSING_SECRETS}" ]; then
+              echo "::error::Cannot publish Docker image to Aliyun ACR because required secret(s) are missing or empty:${MISSING_SECRETS}" >&2
+              exit 1
+            fi
+            if [ -z "${PREFIX}" ] || [ -z "${REPO}" ]; then
+              echo "::error::ALIYUN_ACR_ADDR_PREFIX or STREALOME_2_ALIYUN_ACR_REPO_NAME resolved to an empty path" >&2
+              exit 1
+            fi
+          fi
+
+          REGISTRY_HOST=""
+          IMAGE_REPO=""
+          if [ -n "${PREFIX}" ] && [ -n "${REPO}" ]; then
+            REGISTRY_HOST="$(printf '%s' "${PREFIX%%/*}" | tr '[:upper:]' '[:lower:]')"
+            IMAGE_REPO="$(printf '%s/%s' "${PREFIX}" "${REPO}" | tr '[:upper:]' '[:lower:]')"
+          fi
+
+          TAG_1=""
+          TAG_2=""
+          if [ "${PUSH_ENABLED}" = "true" ]; then
+            if [[ "${GIT_REF}" == refs/tags/v* ]]; then
+              TAG_1="${IMAGE_REPO}:${GIT_REF_NAME}"
+              TAG_2="${IMAGE_REPO}:sha-${SHORT_SHA}"
+            else
+              TAG_1="${IMAGE_REPO}:latest"
+              TAG_2="${IMAGE_REPO}:sha-${SHORT_SHA}"
+            fi
+          else
+            TAG_1="strealome2:pr-check"
+          fi
+
+          {
+            echo "push_enabled=${PUSH_ENABLED}"
+            echo "registry_host=${REGISTRY_HOST}"
+            echo "image_repo=${IMAGE_REPO}"
+            echo "tags<<GHA_TAGS_EOF"
+            printf '%s\n' "${TAG_1}"
+            if [ -n "${TAG_2}" ]; then
+              printf '%s\n' "${TAG_2}"
+            fi
+            echo "GHA_TAGS_EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Login to Aliyun ACR
+        if: steps.meta.outputs.push_enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ steps.meta.outputs.registry_host }}
+          username: ${{ secrets.ALIYUN_ACR_USERNAME }}
+          password: ${{ secrets.ALIYUN_ACR_PASSWORD }}
+
+      - name: Build and optionally push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: ${{ steps.meta.outputs.push_enabled == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max' || '' }}

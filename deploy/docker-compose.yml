@@ -1,9 +1,12 @@
 # Strealome Production Deployment Stack (Caddy + Strealome + live777)
 #
-# Quick start:
+# Quick start (local build):
 #   cp deploy/.env.example deploy/.env
 #   # Edit deploy/.env (DOMAIN, JWT_SECRET, LIVEION_SECRET) and deploy/live777.toml ([auth] tokens)
 #   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# Or pull a prebuilt CI image (set STREALOME_IMAGE in deploy/.env):
+#   docker compose -f deploy/docker-compose.yml pull && docker compose -f deploy/docker-compose.yml up -d
 #
 # Check latest live777-server releases at:
 #   https://github.com/binbat/live777/releases
@@ -24,6 +27,7 @@ services:
       - ./live777.toml:/etc/live777/live777.toml:ro
 
   strealome:
+    image: ${STREALOME_IMAGE:-strealome:local}
     build:
       context: ..
       dockerfile: Dockerfile
