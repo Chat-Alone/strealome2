@@ -1272,3 +1272,38 @@ fn test_compose_toml_and_image_parity_validators() {
         "mismatched live777 image in e2e/README.md must fail parity validation"
     );
 }
+
+#[test]
+fn test_deploy_scripts_and_runtime_hygiene() {
+    let gitignore = read_repo_file(".gitignore");
+    assert!(
+        gitignore
+            .lines()
+            .any(|l| l.trim() == "deploy/live777.runtime.toml"),
+        ".gitignore must exclude generated deploy/live777.runtime.toml"
+    );
+
+    let compose = strip_yaml_comments(&read_repo_file("deploy/docker-compose.yml"));
+    assert!(
+        compose.contains("bundled-caddy"),
+        "deploy/docker-compose.yml must gate bundled caddy behind the bundled-caddy profile"
+    );
+    assert!(
+        compose.contains("LIVE777_CONFIG_FILE"),
+        "deploy/docker-compose.yml must allow mounting rendered LIVE777_CONFIG_FILE"
+    );
+
+    for rel in [
+        "deploy/docker-compose.build.yml",
+        "deploy/render-live777.sh",
+        "deploy/migrate-db.sh",
+        "deploy/backup-db.sh",
+        "deploy/up.sh",
+        "deploy/update.sh",
+        "deploy/down.sh",
+        "deploy/logs.sh",
+        "deploy/README.md",
+    ] {
+        assert!(repo_path(rel).is_file(), "missing deploy file {rel}");
+    }
+}

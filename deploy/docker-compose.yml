@@ -1,12 +1,16 @@
-# Strealome Production Deployment Stack (Caddy + Strealome + live777)
+# Strealome Production Deployment Stack (live777 + Strealome + optional bundled Caddy)
 #
-# Quick start (local build):
-#   cp deploy/.env.example deploy/.env
-#   # Edit deploy/.env (DOMAIN, JWT_SECRET, LIVEION_SECRET) and deploy/live777.toml ([auth] tokens)
-#   docker compose -f deploy/docker-compose.yml up -d --build
+# Quick start (prebuilt image from CI / Aliyun ACR, reusing host Caddy/Nginx):
+#   cp .env.example .env
+#   # Edit .env (STREALOME_IMAGE, DOMAIN, JWT_SECRET, LIVEION_SECRET)
+#   ./up.sh
 #
-# Or pull a prebuilt CI image (set STREALOME_IMAGE in deploy/.env):
-#   docker compose -f deploy/docker-compose.yml pull && docker compose -f deploy/docker-compose.yml up -d
+# Standalone VPS without host Caddy (also start the bundled Caddy container):
+#   ./up.sh --with-caddy
+#   # or: docker compose --profile bundled-caddy up -d
+#
+# Local source build from a git checkout:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml up -d --build
 #
 # Check latest live777-server releases at:
 #   https://github.com/binbat/live777/releases
@@ -26,13 +30,10 @@ services:
     network_mode: host
     restart: unless-stopped
     volumes:
-      - ./live777.toml:/etc/live777/live777.toml:ro
+      - ${LIVE777_CONFIG_FILE:-./live777.toml}:/etc/live777/live777.toml:ro
 
   strealome:
     image: ${STREALOME_IMAGE:-strealome:local}
-    build:
-      context: ..
-      dockerfile: Dockerfile
     network_mode: host
     restart: unless-stopped
     env_file:
@@ -43,6 +44,7 @@ services:
       - live777
 
   caddy:
+    profiles: ["bundled-caddy"]
     image: caddy:2-alpine
     network_mode: host
     restart: unless-stopped

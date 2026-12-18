@@ -1,0 +1,8 @@
+# Local source-build override for running from a git checkout instead of pulling STREALOME_IMAGE.
+# Usage from repository root:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml up -d --build
+services:
+  strealome:
+    build:
+      context: ..
+      dockerfile: Dockerfile

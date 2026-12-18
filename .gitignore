@@ -28,6 +28,7 @@ sqlite3.lib
 
 # Deployment secrets and runtime database data
 deploy/.env
+deploy/live777.runtime.toml
 deploy/data/
 
 # Playwright E2E artifacts
