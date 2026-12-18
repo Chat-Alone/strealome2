@@ -11,9 +11,9 @@ fn read_repo_file(rel: &str) -> String {
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
 }
 
-fn extract_live777_images(src: &str) -> Vec<String> {
+fn extract_live777_images(src: &str) -> BTreeSet<String> {
     let prefix = "ghcr.io/binbat/live777-server:";
-    let mut images = Vec::new();
+    let mut images = BTreeSet::new();
     let mut offset = 0;
     while let Some(rel_idx) = src[offset..].find(prefix) {
         let start = offset + rel_idx;
@@ -21,16 +21,16 @@ fn extract_live777_images(src: &str) -> Vec<String> {
         let end = rest
             .find(|c: char| c.is_whitespace() || matches!(c, '}' | '"' | '\'' | ','))
             .unwrap_or(rest.len());
-        images.push(rest[..end].to_string());
+        images.insert(rest[..end].to_string());
         offset = start + end;
     }
     images
 }
 
-/// Strips YAML `#` comments while preserving quoted strings.
-fn strip_yaml_comments(yaml: &str) -> String {
-    let mut out = String::with_capacity(yaml.len());
-    for line in yaml.lines() {
+/// Strips `#` comments while preserving single- and double-quoted strings.
+fn strip_hash_comments(src: &str, require_whitespace_before_hash: bool) -> String {
+    let mut out = String::with_capacity(src.len());
+    for line in src.lines() {
         let mut in_single = false;
         let mut in_double = false;
         let mut escaped = false;
@@ -55,7 +55,10 @@ fn strip_yaml_comments(yaml: &str) -> String {
                 match ch {
                     '\'' => in_single = true,
                     '"' => in_double = true,
-                    '#' if idx == 0 || bytes[idx - 1].is_ascii_whitespace() => {
+                    '#' if !require_whitespace_before_hash
+                        || idx == 0
+                        || bytes[idx - 1].is_ascii_whitespace() =>
+                    {
                         cut = idx;
                         break;
                     }
@@ -67,6 +70,16 @@ fn strip_yaml_comments(yaml: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Strips YAML `#` comments while preserving quoted strings.
+fn strip_yaml_comments(yaml: &str) -> String {
+    strip_hash_comments(yaml, true)
+}
+
+/// Strips TOML `#` comments while preserving quoted strings.
+fn strip_toml_comments(toml: &str) -> String {
+    strip_hash_comments(toml, false)
 }
 
 fn ends_quoted_scalar(text: &str, quote: char) -> bool {
@@ -323,6 +336,103 @@ fn contains_secrets_binding(yaml_no_comments: &str, secret_name: &str) -> bool {
     false
 }
 
+fn extract_and_validate_live777_images(
+    src_no_comments: &str,
+    source_name: &str,
+) -> Result<BTreeSet<String>, String> {
+    let images = extract_live777_images(src_no_comments);
+    if images.is_empty() {
+        return Err(format!(
+            "{source_name} must pin ghcr.io/binbat/live777-server:<tag>"
+        ));
+    }
+    for img in &images {
+        let tag = img
+            .strip_prefix("ghcr.io/binbat/live777-server:")
+            .unwrap_or("");
+        if tag.is_empty() {
+            return Err(format!(
+                "live777 image tag in {source_name} must be non-empty"
+            ));
+        }
+    }
+    Ok(images)
+}
+
+fn validate_live777_image_parity(
+    ci_raw: &str,
+    compose_raw: &str,
+    env_example_raw: &str,
+    e2e_readme_raw: &str,
+) -> Result<(), String> {
+    let ci_images =
+        extract_and_validate_live777_images(&strip_yaml_comments(ci_raw), ".github/workflows/ci.yml")?;
+    let compose_images = extract_and_validate_live777_images(
+        &strip_yaml_comments(compose_raw),
+        "deploy/docker-compose.yml",
+    )?;
+    let env_images = extract_and_validate_live777_images(
+        &strip_hash_comments(env_example_raw, true),
+        "deploy/.env.example",
+    )?;
+    let readme_images = extract_and_validate_live777_images(e2e_readme_raw, "e2e/README.md")?;
+
+    for (label, images) in [
+        ("deploy/docker-compose.yml", &compose_images),
+        ("deploy/.env.example", &env_images),
+        ("e2e/README.md", &readme_images),
+    ] {
+        if &ci_images != images {
+            return Err(format!(
+                "live777-server image tag in .github/workflows/ci.yml ({ci_images:?}) must match {label} ({images:?})"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn has_toml_kv_containing(toml_no_comments: &str, key: &str, expected_substr: &str) -> bool {
+    toml_no_comments.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed
+            .split_once('=')
+            .is_some_and(|(lhs, rhs)| lhs.trim() == key && rhs.contains(expected_substr))
+    })
+}
+
+fn validate_live777_ci_toml(toml_raw: &str) -> Result<(), String> {
+    let stripped = strip_toml_comments(toml_raw);
+    if !has_toml_kv_containing(&stripped, "listen", r#""127.0.0.1:7777""#) {
+        return Err(
+            "e2e/live777.ci.toml must define an uncommented `listen = \"127.0.0.1:7777\"`".into(),
+        );
+    }
+    if !has_toml_kv_containing(&stripped, "tokens", r#""ci-liveion-secret""#) {
+        return Err(
+            "e2e/live777.ci.toml must define an uncommented `tokens` entry containing `ci-liveion-secret`"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_compose_strealome_image(compose_raw: &str) -> Result<(), String> {
+    let compose = strip_yaml_comments(compose_raw);
+    let has_active_strealome_image = compose.lines().any(|line| {
+        line.trim()
+            .strip_prefix("image:")
+            .is_some_and(|val| val.contains("STREALOME_IMAGE"))
+    });
+    if !has_active_strealome_image {
+        return Err(
+            "deploy/docker-compose.yml must define an uncommented `image:` line referencing STREALOME_IMAGE"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 fn validate_ci_workflow(ci_raw: &str, compose_raw: &str) -> Result<(), String> {
     let ci = strip_yaml_comments(ci_raw);
     let compose = strip_yaml_comments(compose_raw);
@@ -381,22 +491,9 @@ fn validate_ci_workflow(ci_raw: &str, compose_raw: &str) -> Result<(), String> {
 
     check_run_blocks_no_secrets_expr(ci_raw)?;
 
-    let ci_images = extract_live777_images(&ci);
-    let compose_images = extract_live777_images(&compose);
-    if ci_images.is_empty() {
-        return Err(".github/workflows/ci.yml must pin ghcr.io/binbat/live777-server:<tag>".into());
-    }
-    if compose_images.is_empty() {
-        return Err("deploy/docker-compose.yml must pin ghcr.io/binbat/live777-server:<tag>".into());
-    }
-    for img in &ci_images {
-        let tag = img
-            .strip_prefix("ghcr.io/binbat/live777-server:")
-            .unwrap_or("");
-        if tag.is_empty() {
-            return Err("live777 image tag in ci.yml must be non-empty".into());
-        }
-    }
+    let ci_images = extract_and_validate_live777_images(&ci, ".github/workflows/ci.yml")?;
+    let compose_images =
+        extract_and_validate_live777_images(&compose, "deploy/docker-compose.yml")?;
     if ci_images != compose_images {
         return Err(format!(
             "live777-server image tag in ci.yml ({ci_images:?}) must match deploy/docker-compose.yml ({compose_images:?})"
@@ -415,20 +512,18 @@ fn test_ci_workflow_replaces_legacy_and_wires_acr_and_e2e() {
 
     let ci = read_repo_file(".github/workflows/ci.yml");
     let compose = read_repo_file("deploy/docker-compose.yml");
+    let env_example = read_repo_file("deploy/.env.example");
+    let e2e_readme = read_repo_file("e2e/README.md");
+
     validate_ci_workflow(&ci, &compose).unwrap_or_else(|e| panic!("{e}"));
+    validate_live777_image_parity(&ci, &compose, &env_example, &e2e_readme)
+        .unwrap_or_else(|e| panic!("{e}"));
 }
 
 #[test]
 fn test_e2e_live777_config_and_dockerignore_hygiene() {
     let live777_ci = read_repo_file("e2e/live777.ci.toml");
-    assert!(
-        live777_ci.contains("127.0.0.1:7777"),
-        "e2e/live777.ci.toml must bind 127.0.0.1:7777"
-    );
-    assert!(
-        live777_ci.contains("ci-liveion-secret"),
-        "e2e/live777.ci.toml must define ci-liveion-secret"
-    );
+    validate_live777_ci_toml(&live777_ci).unwrap_or_else(|e| panic!("{e}"));
 
     let dockerignore = read_repo_file(".dockerignore");
     let ignored_entries: HashSet<&str> = dockerignore
@@ -444,15 +539,24 @@ fn test_e2e_live777_config_and_dockerignore_hygiene() {
     }
 
     let compose = read_repo_file("deploy/docker-compose.yml");
-    assert!(
-        compose.contains("STREALOME_IMAGE"),
-        "deploy/docker-compose.yml must define STREALOME_IMAGE"
-    );
+    validate_compose_strealome_image(&compose).unwrap_or_else(|e| panic!("{e}"));
 
     let env_example = read_repo_file("deploy/.env.example");
     assert!(
         env_example.contains("STREALOME_IMAGE"),
         "deploy/.env.example must document STREALOME_IMAGE"
+    );
+    let env_uncommented = strip_hash_comments(&env_example, true);
+    assert!(
+        env_uncommented.contains("LIVE777_IMAGE="),
+        "deploy/.env.example must define an uncommented LIVE777_IMAGE="
+    );
+
+    let e2e_readme = read_repo_file("e2e/README.md");
+    assert!(
+        e2e_readme.contains(r#""$(pwd)/live777.ci.toml:/etc/live777/live777.toml:ro""#)
+            && !e2e_readme.contains("$(pwd)/e2e/live777.ci.toml"),
+        "e2e/README.md must mount $(pwd)/live777.ci.toml from e2e/ without a duplicate e2e/ prefix"
     );
 }
 
@@ -1022,5 +1126,81 @@ fn test_ci_validator_rejects_bad_liveion_flag_and_wrong_needs() {
     assert!(
         validate_ci_workflow(&missing_secret_binding, &valid_compose).is_err(),
         "must reject missing secrets.ALIYUN_ACR_PASSWORD binding"
+    );
+}
+
+#[test]
+fn test_compose_toml_and_image_parity_validators() {
+    let valid_ci = read_repo_file(".github/workflows/ci.yml");
+    let valid_compose = read_repo_file("deploy/docker-compose.yml");
+    let valid_env = read_repo_file("deploy/.env.example");
+    let valid_readme = read_repo_file("e2e/README.md");
+    let valid_toml = read_repo_file("e2e/live777.ci.toml");
+
+    assert!(validate_compose_strealome_image(&valid_compose).is_ok());
+    let commented_compose = valid_compose.replace(
+        "image: ${STREALOME_IMAGE:-strealome:local}",
+        "# image: ${STREALOME_IMAGE:-strealome:local}",
+    );
+    assert!(
+        validate_compose_strealome_image(&commented_compose).is_err(),
+        "commenting out `image: ${{STREALOME_IMAGE:-strealome:local}}` must fail compose validation"
+    );
+
+    assert!(validate_live777_ci_toml(&valid_toml).is_ok());
+    let commented_listen = valid_toml.replace(
+        r#"listen = "127.0.0.1:7777""#,
+        r#"# listen = "127.0.0.1:7777""#,
+    );
+    assert!(
+        validate_live777_ci_toml(&commented_listen).is_err(),
+        "commenting out `listen = \"127.0.0.1:7777\"` must fail TOML validation"
+    );
+    let commented_token = valid_toml.replace(
+        r#"tokens = ["ci-liveion-secret"]"#,
+        r#"# tokens = ["ci-liveion-secret"]"#,
+    );
+    assert!(
+        validate_live777_ci_toml(&commented_token).is_err(),
+        "commenting out `tokens` must fail TOML validation"
+    );
+
+    let duplicated_ci_image = format!(
+        "{valid_ci}\n      # active second step referencing same pinned image\n      - run: echo ghcr.io/binbat/live777-server:0.10.2\n"
+    );
+    assert!(
+        validate_live777_image_parity(&duplicated_ci_image, &valid_compose, &valid_env, &valid_readme)
+            .is_ok(),
+        "duplicate identical live777 image mentions in ci.yml must deduplicate cleanly"
+    );
+
+    let mismatched_env = valid_env.replace(
+        "LIVE777_IMAGE=ghcr.io/binbat/live777-server:0.10.2",
+        "LIVE777_IMAGE=ghcr.io/binbat/live777-server:0.10.1",
+    );
+    assert!(
+        validate_live777_image_parity(&valid_ci, &valid_compose, &mismatched_env, &valid_readme)
+            .is_err(),
+        "mismatched LIVE777_IMAGE in deploy/.env.example must fail parity validation"
+    );
+
+    let commented_env = valid_env.replace(
+        "LIVE777_IMAGE=ghcr.io/binbat/live777-server:0.10.2",
+        "# LIVE777_IMAGE=ghcr.io/binbat/live777-server:0.10.2",
+    );
+    assert!(
+        validate_live777_image_parity(&valid_ci, &valid_compose, &commented_env, &valid_readme)
+            .is_err(),
+        "commented-out LIVE777_IMAGE in deploy/.env.example must fail parity validation"
+    );
+
+    let mismatched_readme = valid_readme.replace(
+        "ghcr.io/binbat/live777-server:0.10.2",
+        "ghcr.io/binbat/live777-server:0.9.9",
+    );
+    assert!(
+        validate_live777_image_parity(&valid_ci, &valid_compose, &valid_env, &mismatched_readme)
+            .is_err(),
+        "mismatched live777 image in e2e/README.md must fail parity validation"
     );
 }

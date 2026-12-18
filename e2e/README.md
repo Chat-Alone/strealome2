@@ -14,8 +14,9 @@ Playwright end-to-end test suite for Strealome (auth, rooms, chat, browser P2P W
    ```
 4. **Optional `live777` / `liveion` SFU** (required for SFU auto-upgrade & OBS WHIP specs; skipped cleanly when unreachable unless `E2E_REQUIRE_LIVEION=1`):
    ```bash
+   # Run from e2e/
    docker run --rm --network host \
-     -v "$(pwd)/e2e/live777.ci.toml:/etc/live777/live777.toml:ro" \
+     -v "$(pwd)/live777.ci.toml:/etc/live777/live777.toml:ro" \
      ghcr.io/binbat/live777-server:0.10.2 live777 -c /etc/live777/live777.toml
    ```
 

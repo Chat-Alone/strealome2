@@ -98,6 +98,9 @@ async function bootstrap() {
     let playbackGen = 0;
     let statsTimerId = null;
     let whipGraceTimerId = null;
+    let isHydratingRoom = false;
+    let pendingStreamEvents = [];
+    let hydrationGen = 0;
 
     function clearWhipGraceTimer() {
         if (whipGraceTimerId !== null) {
@@ -687,6 +690,9 @@ async function bootstrap() {
 
         if (stream.source === 'obs' && state.isHost) {
             await stopViewerTransports();
+            if (!state.isLive || state.activeStream?.stream_id !== stream.stream_id) {
+                return;
+            }
             stagePlayer.setObsHostStage({
                 coverUrl: state.coverUrl,
                 startedAt: stream.started_at,
@@ -702,12 +708,82 @@ async function bootstrap() {
         } else {
             await startViewerP2p(stream, { makeBeforeBreak: false });
         }
+        if (!state.isLive || state.activeStream?.stream_id !== stream.stream_id) {
+            return;
+        }
         startStatsPolling();
     }
 
+    function isSelfStream(data) {
+        if (!data) return false;
+        const myId = chat.getCurrentUserId();
+        return (
+            data.stream_id === state.activeStream?.stream_id ||
+            (myId !== null
+                ? data.publisher_id === myId
+                : state.isHost && state.hostId !== null && data.publisher_id === state.hostId)
+        );
+    }
+
+    function reconcileHydratedStream(initialStream, events) {
+        let stream = initialStream ? { ...initialStream } : null;
+        for (const evt of events) {
+            const d = evt?.data;
+            if (!d) continue;
+            if (evt.type === 'stream_started') {
+                if (!d.stream_id) continue;
+                if (!stream || stream.stream_id !== d.stream_id) {
+                    stream = { ...d };
+                }
+            } else if (evt.type === 'stream_mode_changed') {
+                if (!d.stream_id) continue;
+                if (stream && stream.stream_id === d.stream_id) {
+                    stream.transport_mode = d.transport_mode;
+                }
+            } else if (evt.type === 'stream_ended') {
+                if (stream && (!d.stream_id || d.stream_id === stream.stream_id)) {
+                    stream = null;
+                }
+            }
+        }
+        return stream;
+    }
+
+    function applyBrowserHostModeChange(streamId, nextMode) {
+        if (nextMode === 'sfu') {
+            clearWhipGraceTimer();
+            p2pHost.closeAllWithGrace(3000);
+        } else if (nextMode === 'p2p') {
+            const stream = capture.getBroadcastStream();
+            if (stream) {
+                p2pHost.init({
+                    streamId,
+                    stream,
+                    iceServers: state.iceServers,
+                    ws,
+                    encodingOpts: broadcastPanel.getEncodingOpts(),
+                    onPeerCountChange: () => refreshStatsOnce(),
+                });
+            }
+            clearWhipGraceTimer();
+            whipGraceTimerId = window.setTimeout(() => {
+                whipGraceTimerId = null;
+                if (state.isBrowserBroadcasting && state.liveMode === 'p2p') {
+                    whip.stop().catch(() => {});
+                }
+            }, 3000);
+        }
+        refreshStatsOnce();
+    }
+
     async function hydrateRoomState() {
+        const myHydrationGen = ++hydrationGen;
+        isHydratingRoom = true;
+        pendingStreamEvents = [];
         try {
             const detail = await fetchRoomDetail(roomId);
+            if (myHydrationGen !== hydrationGen || state.unloaded) return;
+
             state.roomDetail = detail;
             state.hostId = detail?.host_id ?? null;
             state.iceServers = Array.isArray(detail?.ice_servers) ? detail.ice_servers : [];
@@ -727,6 +803,8 @@ async function bootstrap() {
             }
 
             await chat.refreshViewers();
+            if (myHydrationGen !== hydrationGen || state.unloaded) return;
+
             const myId = chat.getCurrentUserId();
             state.isHost = myId !== null && state.hostId !== null ? myId === state.hostId : Boolean(detail?.hosting);
 
@@ -734,8 +812,10 @@ async function bootstrap() {
             broadcastPanel.setCover(state.coverUrl);
             stagePlayer.setCover(state.coverUrl);
 
-            const activeStream =
+            const detailStream =
                 Array.isArray(detail?.streams) && detail.streams.length > 0 ? detail.streams[0] : null;
+            const bufferedEvents = pendingStreamEvents.splice(0, pendingStreamEvents.length);
+            const activeStream = reconcileHydratedStream(detailStream, bufferedEvents);
 
             if (state.isBrowserBroadcasting) {
                 if (
@@ -744,19 +824,40 @@ async function bootstrap() {
                     activeStream.stream_id !== state.activeStream?.stream_id
                 ) {
                     await cleanupHostBroadcast();
+                    if (myHydrationGen !== hydrationGen || state.unloaded) return;
                     showWarningToast('WebSocket 重连期间原直播已结束');
+                    if (!activeStream) {
+                        await stopViewerTransports();
+                        if (myHydrationGen !== hydrationGen || state.unloaded) return;
+                        resetStageToOffline(detail?.name || '');
+                    } else {
+                        await activateStageForStream(activeStream);
+                    }
                 } else {
+                    const prevMode = state.liveMode;
                     state.activeStream = activeStream;
                     state.liveMode = activeStream.transport_mode;
                     broadcastPanel.setLiveState(true, 'browser');
                     syncHostHeaderButtons();
+                    if (prevMode !== activeStream.transport_mode) {
+                        applyBrowserHostModeChange(activeStream.stream_id, activeStream.transport_mode);
+                    }
                     startStatsPolling();
-                    return;
                 }
-            }
-
-            if (!activeStream) {
+            } else if (
+                state.startingBrowserStream &&
+                activeStream?.source === 'browser' &&
+                isSelfStream(activeStream)
+            ) {
+                state.isLive = true;
+                state.activeStream = activeStream;
+                state.liveMode = activeStream.transport_mode;
+                broadcastPanel.setLiveState(true, 'browser');
+                broadcastPanel.setObsLiveState(false, null);
+                syncHostHeaderButtons();
+            } else if (!activeStream) {
                 await stopViewerTransports();
+                if (myHydrationGen !== hydrationGen || state.unloaded) return;
                 resetStageToOffline(detail?.name || '');
             } else if (
                 state.isLive &&
@@ -777,11 +878,29 @@ async function bootstrap() {
             } else {
                 await activateStageForStream(activeStream);
             }
+
+            while (pendingStreamEvents.length > 0 && myHydrationGen === hydrationGen && !state.unloaded) {
+                const nextEvents = pendingStreamEvents.splice(0, pendingStreamEvents.length);
+                for (const evt of nextEvents) {
+                    if (myHydrationGen !== hydrationGen || state.unloaded) break;
+                    if (evt.type === 'stream_started') {
+                        await handleStreamStarted(evt.data);
+                    } else if (evt.type === 'stream_mode_changed') {
+                        await handleStreamModeChanged(evt.data);
+                    } else if (evt.type === 'stream_ended') {
+                        await handleStreamEnded(evt.data);
+                    }
+                }
+            }
         } catch (err) {
             console.error('获取房间详情失败:', err);
             showErrorToast('无法获取房间详情。');
         } finally {
-            hideLoadingOverlay();
+            if (myHydrationGen === hydrationGen) {
+                isHydratingRoom = false;
+                pendingStreamEvents = [];
+                hideLoadingOverlay();
+            }
         }
     }
 
@@ -838,12 +957,16 @@ async function bootstrap() {
 
     ws.on('stream_started', async (data) => {
         if (!data?.stream_id) return;
-        const myId = chat.getCurrentUserId();
-        const matchesSelf =
-            data.stream_id === state.activeStream?.stream_id ||
-            (myId !== null
-                ? data.publisher_id === myId
-                : state.isHost && state.hostId !== null && data.publisher_id === state.hostId);
+        if (isHydratingRoom) {
+            pendingStreamEvents.push({ type: 'stream_started', data });
+            return;
+        }
+        await handleStreamStarted(data);
+    });
+
+    async function handleStreamStarted(data) {
+        if (!data?.stream_id) return;
+        const matchesSelf = isSelfStream(data);
 
         if (
             (state.isBrowserBroadcasting || state.startingBrowserStream) &&
@@ -863,8 +986,16 @@ async function bootstrap() {
             await cleanupHostBroadcast();
         }
 
+        if (
+            state.isLive &&
+            state.activeStream?.stream_id === data.stream_id &&
+            state.liveMode === data.transport_mode
+        ) {
+            return;
+        }
+
         await activateStageForStream(data);
-    });
+    }
 
     ws.on('rtc_prepare_sfu', async (data) => {
         if (!state.isBrowserBroadcasting || !state.activeStream || data?.stream_id !== state.activeStream.stream_id) {
@@ -893,39 +1024,19 @@ async function bootstrap() {
         }
     });
 
-    ws.on('stream_mode_changed', async (data) => {
+    async function handleStreamModeChanged(data) {
         if (!state.activeStream || data?.stream_id !== state.activeStream.stream_id) {
             return;
         }
         const nextMode = data.transport_mode;
+        if (state.liveMode === nextMode) {
+            return;
+        }
         state.liveMode = nextMode;
         state.activeStream.transport_mode = nextMode;
 
         if (state.isBrowserBroadcasting) {
-            if (nextMode === 'sfu') {
-                clearWhipGraceTimer();
-                p2pHost.closeAllWithGrace(3000);
-            } else if (nextMode === 'p2p') {
-                const stream = capture.getBroadcastStream();
-                if (stream) {
-                    p2pHost.init({
-                        streamId: data.stream_id,
-                        stream,
-                        iceServers: state.iceServers,
-                        ws,
-                        encodingOpts: broadcastPanel.getEncodingOpts(),
-                        onPeerCountChange: () => refreshStatsOnce(),
-                    });
-                }
-                clearWhipGraceTimer();
-                whipGraceTimerId = window.setTimeout(() => {
-                    whipGraceTimerId = null;
-                    if (state.isBrowserBroadcasting && state.liveMode === 'p2p') {
-                        whip.stop().catch(() => {});
-                    }
-                }, 3000);
-            }
-            refreshStatsOnce();
+            applyBrowserHostModeChange(data.stream_id, nextMode);
             return;
         }
 
@@ -941,9 +1052,18 @@ async function bootstrap() {
             await startViewerP2p(state.activeStream, { makeBeforeBreak: true });
         }
         refreshStatsOnce();
+    }
+
+    ws.on('stream_mode_changed', async (data) => {
+        if (!data?.stream_id) return;
+        if (isHydratingRoom) {
+            pendingStreamEvents.push({ type: 'stream_mode_changed', data });
+            return;
+        }
+        await handleStreamModeChanged(data);
     });
 
-    ws.on('stream_ended', async (data) => {
+    async function handleStreamEnded(data) {
         if (state.activeStream && data?.stream_id && data.stream_id !== state.activeStream.stream_id) {
             return;
         }
@@ -952,6 +1072,14 @@ async function bootstrap() {
         }
         await stopViewerTransports();
         resetStageToOffline();
+    }
+
+    ws.on('stream_ended', async (data) => {
+        if (isHydratingRoom) {
+            pendingStreamEvents.push({ type: 'stream_ended', data });
+            return;
+        }
+        await handleStreamEnded(data);
     });
 
     ws.on('rtc_peer_join', (data) => {

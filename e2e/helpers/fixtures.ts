@@ -55,7 +55,7 @@ export const test = baseTest.extend<TestFixtures, WorkerFixtures>({
     { scope: 'worker' },
   ],
 
-  createClient: async ({ browser, server }, use) => {
+  createClient: async ({ browser, server }, use, testInfo) => {
     const clients: Array<{ context: BrowserContext; errors: string[] }> = [];
 
     const createClient = async (label: string): Promise<AuthedClient> => {
@@ -130,9 +130,17 @@ export const test = baseTest.extend<TestFixtures, WorkerFixtures>({
       for (const client of clients) {
         await client.context.close().catch(() => {});
       }
-      const allPageErrors = clients.flatMap((c) => c.errors);
-      if (allPageErrors.length > 0) {
-        throw new Error(`Uncaught pageerror(s):\n${allPageErrors.join('\n')}`);
+    }
+
+    const allPageErrors = clients.flatMap((c) => c.errors);
+    if (allPageErrors.length > 0) {
+      if (testInfo.errors.length > 0) {
+        await testInfo.attach('pageerrors', {
+          body: allPageErrors.join('\n'),
+          contentType: 'text/plain',
+        });
+      } else {
+        throw new Error(`Uncaught pageerror(s) during test:\n${allPageErrors.join('\n')}`);
       }
     }
   },

@@ -843,4 +843,10 @@ fn test_frontend_race_guards_and_input_validation_contracts() {
             && main_js.contains("!state.pendingPeerJoins.includes(data.viewer_id)"),
         "main.js must deduplicate pendingPeerJoins and prune on rtc_peer_leave"
     );
+    assert!(
+        main_js.contains("isHydratingRoom")
+            && main_js.contains("pendingStreamEvents")
+            && main_js.contains("reconcileHydratedStream"),
+        "main.js must buffer and reconcile stream lifecycle events during hydrateRoomState()"
+    );
 }

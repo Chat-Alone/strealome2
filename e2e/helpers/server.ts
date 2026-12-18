@@ -114,6 +114,13 @@ export async function startStrealomeServer(opts?: {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
+  let spawnFailed = false;
+  let earlyExitError: Error | null = null;
+  child.once('error', (err) => {
+    spawnFailed = true;
+    earlyExitError = new Error(`Failed to spawn strealome (${binPath}): ${err.message}`);
+  });
+
   const recentLogs: string[] = [];
   const appendLog = (chunk: Buffer, prefix: string) => {
     const text = chunk.toString('utf8');
@@ -130,7 +137,6 @@ export async function startStrealomeServer(opts?: {
   child.stdout?.on('data', (chunk: Buffer) => appendLog(chunk, ''));
   child.stderr?.on('data', (chunk: Buffer) => appendLog(chunk, '[stderr] '));
 
-  let earlyExitError: Error | null = null;
   const onEarlyExit = (code: number | null, signal: NodeJS.Signals | null) => {
     earlyExitError = new Error(
       `strealome exited prematurely (code=${code}, signal=${signal}). Logs:\n${recentLogs.join('\n')}`,
@@ -143,15 +149,29 @@ export async function startStrealomeServer(opts?: {
     if (stopPromise) return stopPromise;
     stopPromise = (async () => {
       child.off('exit', onEarlyExit);
-      if (child.exitCode === null && child.signalCode === null) {
+      if (
+        !spawnFailed &&
+        child.pid !== undefined &&
+        child.exitCode === null &&
+        child.signalCode === null
+      ) {
         child.kill('SIGTERM');
         const exitedGracefully = await waitForExit(child, 3_000);
-        if (!exitedGracefully && child.exitCode === null && child.signalCode === null) {
+        if (
+          !spawnFailed &&
+          !exitedGracefully &&
+          child.exitCode === null &&
+          child.signalCode === null
+        ) {
           child.kill('SIGKILL');
           await waitForExit(child, 2_000);
         }
       }
       await new Promise<void>((resolve) => {
+        if (logStream.closed || logStream.destroyed) {
+          resolve();
+          return;
+        }
         logStream.end(() => resolve());
       });
       fs.rmSync(tmpDir, { recursive: true, force: true });
