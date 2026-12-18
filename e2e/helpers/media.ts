@@ -161,16 +161,18 @@ export async function waitForVideoPlaying(
         typeof video.getVideoPlaybackQuality === 'function'
           ? video.getVideoPlaybackQuality()
           : null;
-      const frames =
-        quality?.totalVideoFrames ??
-        (video as unknown as { webkitDecodedFrameCount?: number }).webkitDecodedFrameCount ??
-        0;
+      const webkitFrames = (video as unknown as { webkitDecodedFrameCount?: number })
+        .webkitDecodedFrameCount;
+      const hasFrameCounter =
+        typeof quality?.totalVideoFrames === 'number' || typeof webkitFrames === 'number';
+      const frames = quality?.totalVideoFrames ?? webkitFrames ?? 0;
       const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
       const ready = hasStream && width > 0 && height > 0 && readyState >= 2;
       return {
         found: true as const,
         ready,
         hasStream,
+        hasFrameCounter,
         width,
         height,
         readyState,
@@ -189,7 +191,11 @@ export async function waitForVideoPlaying(
         snap.currentTime < baseline.currentTime
       ) {
         baseline = { frames: snap.frames, currentTime: snap.currentTime };
-      } else if (snap.frames > baseline.frames || snap.currentTime > baseline.currentTime) {
+      } else if (
+        snap.hasFrameCounter
+          ? snap.frames > baseline.frames
+          : snap.currentTime > baseline.currentTime
+      ) {
         return {
           width: snap.width,
           height: snap.height,

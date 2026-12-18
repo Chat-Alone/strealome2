@@ -370,6 +370,45 @@ impl Rooms {
             .await
     }
 
+    /// Atomically verify `expected_host_id` under the room lock before committing a room cover.
+    pub fn set_cover_if_host(
+        &self,
+        room_link: &str,
+        expected_host_id: i32,
+        cover: RoomCover,
+    ) -> Result<Room, RoomError> {
+        match self.rooms.entry(room_link.to_string()) {
+            Entry::Vacant(_) => Err(RoomError::RoomNotFound),
+            Entry::Occupied(entry) => {
+                let room = entry.get();
+                if room.host_id.load(Ordering::SeqCst) != expected_host_id {
+                    return Err(RoomError::NotHost);
+                }
+                room.set_cover(cover);
+                Ok(room.clone())
+            }
+        }
+    }
+
+    /// Atomically verify `expected_host_id` under the room lock before clearing the room cover.
+    pub fn clear_cover_if_host(
+        &self,
+        room_link: &str,
+        expected_host_id: i32,
+    ) -> Result<Room, RoomError> {
+        match self.rooms.entry(room_link.to_string()) {
+            Entry::Vacant(_) => Err(RoomError::RoomNotFound),
+            Entry::Occupied(entry) => {
+                let room = entry.get();
+                if room.host_id.load(Ordering::SeqCst) != expected_host_id {
+                    return Err(RoomError::NotHost);
+                }
+                room.clear_cover();
+                Ok(room.clone())
+            }
+        }
+    }
+
     /// **make sure room_link is not a ref of a Vec<String> in self.hosts**
     async fn find_next_host(&self, room_link: &str) -> Result<i32, RoomError> {
         let room = self.get_room_by_link(room_link)?;
@@ -1317,5 +1356,36 @@ mod media_lifecycle_tests {
         let removed_second = rooms.change_host_if_host(&link, 2, 3).await.unwrap();
         assert_eq!(removed_second.as_ref().map(|s| s.stream_id.as_str()), Some(new_sid.as_str()));
         assert_eq!(room.host_id(), 3);
+    }
+
+    #[tokio::test]
+    async fn test_set_and_clear_cover_if_host_rejects_former_host_after_transfer() {
+        let rooms = Rooms::with_release_duration(Duration::from_millis(200));
+        let room = rooms.create_host_by(1, "CoverGuard".into()).await;
+        let link = room.share_link();
+        let (tx1, _rx1) = mpsc::channel(16);
+        let (tx2, _rx2) = mpsc::channel(16);
+        rooms.join_room(&link, 1, tx1).await.unwrap();
+        rooms.join_room(&link, 2, tx2).await.unwrap();
+
+        let host2_cover = RoomCover::new(bytes::Bytes::from_static(b"host2-cover"), "image/png");
+        let host1_stale = RoomCover::new(bytes::Bytes::from_static(b"host1-stale"), "image/png");
+
+        rooms.change_host_if_host(&link, 1, 2).await.unwrap();
+        rooms.set_cover_if_host(&link, 2, host2_cover.clone()).unwrap();
+
+        // Former host finishing a slow upload must get NotHost without overwriting host 2's cover.
+        let err = rooms.set_cover_if_host(&link, 1, host1_stale).unwrap_err();
+        assert!(matches!(err, RoomError::NotHost));
+        assert_eq!(room.cover().unwrap().etag, host2_cover.etag);
+
+        // Former host cannot clear host 2's cover either.
+        let clear_err = rooms.clear_cover_if_host(&link, 1).unwrap_err();
+        assert!(matches!(clear_err, RoomError::NotHost));
+        assert!(room.cover().is_some());
+
+        // Current host 2 can clear cleanly.
+        rooms.clear_cover_if_host(&link, 2).unwrap();
+        assert!(room.cover().is_none());
     }
 }

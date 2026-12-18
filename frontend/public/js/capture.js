@@ -306,6 +306,8 @@ export class MediaCaptureManager {
 
         this._ownedTracks = new Set();
         this._trackEndedListeners = new Map();
+        this._previewVideoOpGen = 0;
+        this._micOpGen = 0;
 
         this.audioCtx = null;
         this.audioDest = null;
@@ -444,14 +446,20 @@ export class MediaCaptureManager {
      * @returns {Promise<MediaStream>}
      */
     async startCameraPreview({ deviceId = '', resolution = '1080p', fps = 30 } = {}) {
+        const opGen = ++this._previewVideoOpGen;
         const videoConstraints = buildVideoConstraints('camera', { deviceId, resolution, fps });
         // Release active camera before re-opening so single-handle V4L2/webcam drivers do not throw NotReadableError.
         if (this.previewVideoSource === 'camera') {
-            this.stopPreviewVideo();
+            this._releaseCurrentPreviewVideo();
         }
         const stream = await getUserMediaWithDeviceFallback({ video: videoConstraints, audio: false }, 'video');
 
-        this.stopPreviewVideo();
+        if (opGen !== this._previewVideoOpGen) {
+            this._stopStream(stream);
+            return null;
+        }
+
+        this._releaseCurrentPreviewVideo();
         this.previewVideoStream = stream;
         this.previewVideoSource = 'camera';
         this.previewVideoSettings = { deviceId: deviceId || '', resolution, fps: Number(fps) || 30 };
@@ -462,12 +470,18 @@ export class MediaCaptureManager {
     /**
      * Prompt screen/window capture and store it as active preview stream.
      * @param {{ resolution?: string, fps?: number, systemAudio?: boolean }} [opts]
-     * @returns {Promise<MediaStream>}
+     * @returns {Promise<MediaStream|null>}
      */
     async startScreenPreview({ resolution = 'native', fps = 30, systemAudio = true } = {}) {
+        const opGen = ++this._previewVideoOpGen;
         const stream = await openScreenDisplayStream({ resolution, fps, systemAudio });
 
-        this.stopPreviewVideo();
+        if (opGen !== this._previewVideoOpGen) {
+            this._stopStream(stream);
+            return null;
+        }
+
+        this._releaseCurrentPreviewVideo();
         this.previewVideoStream = stream;
         this.previewVideoSource = 'screen';
         this.previewVideoSettings = {
@@ -480,10 +494,7 @@ export class MediaCaptureManager {
         return stream;
     }
 
-    /**
-     * Release the active preview video stream (e.g. when switching away from camera source).
-     */
-    stopPreviewVideo() {
+    _releaseCurrentPreviewVideo() {
         if (!this.previewVideoStream) return;
         const old = this.previewVideoStream;
         this.previewVideoStream = null;
@@ -494,13 +505,28 @@ export class MediaCaptureManager {
     }
 
     /**
+     * Release the active preview video stream (e.g. when switching away from camera source)
+     * and invalidate any in-flight camera/screen acquisition.
+     */
+    stopPreviewVideo() {
+        this._previewVideoOpGen += 1;
+        this._releaseCurrentPreviewVideo();
+    }
+
+    /**
      * Capture microphone preview stream and connect it to the Web Audio mixer & VU meter.
      * @param {{ deviceId?: string, audioMode?: 'voice'|'music', gain?: number, localMonitor?: boolean }} [opts]
-     * @returns {Promise<MediaStream>}
+     * @returns {Promise<MediaStream|null>}
      */
     async startMicPreview({ deviceId = '', audioMode = 'voice', gain, localMonitor } = {}) {
+        const opGen = ++this._micOpGen;
         const audioConstraints = buildMicAudioConstraints({ deviceId, audioMode });
         const stream = await getUserMediaWithDeviceFallback({ audio: audioConstraints, video: false }, 'audio');
+
+        if (opGen !== this._micOpGen) {
+            this._stopStream(stream);
+            return null;
+        }
 
         if (this.micStream) {
             this._stopStream(this.micStream);
@@ -518,6 +544,9 @@ export class MediaCaptureManager {
         }
 
         await this._ensureAudioGraph();
+        if (opGen !== this._micOpGen) {
+            return null;
+        }
         this._reconnectAudioSources();
         this._applyMixGains();
         if (this.vuCallback) {
@@ -530,6 +559,7 @@ export class MediaCaptureManager {
      * Stop microphone preview stream and remove its source from the mixer.
      */
     stopMicPreview() {
+        this._micOpGen += 1;
         if (!this.micStream) return;
         const old = this.micStream;
         this.micStream = null;
@@ -772,6 +802,21 @@ export class MediaCaptureManager {
             if (this.previewVideoSource !== 'screen' || !videoTrack) {
                 await this.startScreenPreview({ resolution, fps, systemAudio: systemEnabled });
                 videoTrack = this._getLiveTrack(this.previewVideoStream, 'video');
+            } else if (
+                this.previewVideoSettings?.resolution !== resolution ||
+                this.previewVideoSettings?.fps !== fps
+            ) {
+                const updatedConstraints = buildVideoConstraints('screen', { resolution, fps });
+                try {
+                    await videoTrack.applyConstraints(updatedConstraints);
+                    this.previewVideoSettings = {
+                        ...this.previewVideoSettings,
+                        resolution,
+                        fps,
+                    };
+                } catch {
+                    // Best-effort: keep the reused screen track without triggering a second picker prompt.
+                }
             }
         } else {
             const sameCamera =
@@ -828,27 +873,26 @@ export class MediaCaptureManager {
         const micTrack = micEnabled ? this._getLiveTrack(this.micStream, 'audio') : null;
 
         const outTracks = [videoTrack];
-        if (sysTrack || micTrack) {
-            const hasWebAudio = await this._ensureAudioGraph();
-            const hasSingleAudio = Boolean(sysTrack) !== Boolean(micTrack);
-            const useWebAudio =
-                hasWebAudio &&
-                this.audioDest &&
-                !(hasSingleAudio && this.audioCtx?.state !== 'running');
-            if (useWebAudio) {
-                this._reconnectAudioSources();
-                this._applyMixGains();
-                const mixedTrack = this._getLiveTrack(this.audioDest.stream, 'audio');
-                if (mixedTrack) {
-                    outTracks.push(mixedTrack);
-                }
-            } else {
-                // Fallback when Web Audio API is unavailable or suspended for a single track: pass raw track directly.
-                const singleTrack = micTrack || sysTrack;
-                this._applyMixGains();
-                if (singleTrack) {
-                    outTracks.push(singleTrack);
-                }
+        const hasWebAudio = await this._ensureAudioGraph();
+        const useWebAudio =
+            hasWebAudio &&
+            this.audioDest &&
+            this.audioCtx?.state === 'running';
+        if (useWebAudio) {
+            // Always attach the stable mixed audio output track (silent when inputs are disabled)
+            // so enabling mic/system audio live requires no SDP renegotiation across P2P or WHIP.
+            this._reconnectAudioSources();
+            this._applyMixGains();
+            const mixedTrack = this._getLiveTrack(this.audioDest.stream, 'audio');
+            if (mixedTrack) {
+                outTracks.push(mixedTrack);
+            }
+        } else if (sysTrack || micTrack) {
+            // Fallback when Web Audio API is unavailable or suspended: pass raw track directly.
+            const singleTrack = micTrack || sysTrack;
+            this._applyMixGains();
+            if (singleTrack) {
+                outTracks.push(singleTrack);
             }
         }
 

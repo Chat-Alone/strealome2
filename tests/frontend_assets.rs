@@ -561,7 +561,8 @@ fn test_capture_and_whip_whep_module_contracts() {
         .expect("startCameraPreview must exist");
     let cam_fn = &capture_js[cam_fn_idx..];
     let stop_pos = cam_fn
-        .find("this.stopPreviewVideo()")
+        .find("this._releaseCurrentPreviewVideo()")
+        .or_else(|| cam_fn.find("this.stopPreviewVideo()"))
         .expect("startCameraPreview must release existing camera preview");
     let gum_pos = cam_fn
         .find("getUserMediaWithDeviceFallback")
@@ -569,6 +570,10 @@ fn test_capture_and_whip_whep_module_contracts() {
     assert!(
         stop_pos < gum_pos,
         "startCameraPreview must release active camera preview before re-acquiring"
+    );
+    assert!(
+        cam_fn.contains("opGen !== this._previewVideoOpGen"),
+        "startCameraPreview must check preview generation before replacing shared capture state"
     );
     assert!(
         capture_js.contains("NotReadableError"),
@@ -818,8 +823,8 @@ fn test_frontend_race_guards_and_input_validation_contracts() {
         std::fs::read_to_string("frontend/public/js/capture.js").expect("read capture.js");
     assert!(
         capture_js.contains("deadStream.getAudioTracks()")
-            && capture_js.contains("this.audioCtx?.state !== 'running'"),
-        "capture.js must stop sibling audio tracks on video end and fall back for single track when AudioContext is suspended"
+            && capture_js.contains("this.audioCtx?.state === 'running'"),
+        "capture.js must stop sibling audio tracks on video end and require running AudioContext before using mixed output"
     );
 
     let panel_js = std::fs::read_to_string("frontend/public/js/broadcast-panel.js")
@@ -846,7 +851,10 @@ fn test_frontend_race_guards_and_input_validation_contracts() {
     assert!(
         main_js.contains("isHydratingRoom")
             && main_js.contains("pendingStreamEvents")
-            && main_js.contains("reconcileHydratedStream"),
-        "main.js must buffer and reconcile stream lifecycle events during hydrateRoomState()"
+            && main_js.contains("reconcileHydratedStream")
+            && main_js.contains("enqueueStreamLifecycle")
+            && main_js.contains("pendingViewerP2p")
+            && main_js.contains("sameStartedAt"),
+        "main.js must serialize stream lifecycle events, guard make-before-break swaps, and reconcile during hydrateRoomState()"
     );
 }

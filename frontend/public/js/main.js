@@ -93,6 +93,7 @@ async function bootstrap() {
     const whip = new WhipPublisher();
 
     let activeViewerP2p = null;
+    let pendingViewerP2p = null;
     let activeViewerWhep = null;
     let pendingViewerWhep = null;
     let playbackGen = 0;
@@ -101,6 +102,15 @@ async function bootstrap() {
     let isHydratingRoom = false;
     let pendingStreamEvents = [];
     let hydrationGen = 0;
+    let streamLifecycleQueue = Promise.resolve();
+
+    function enqueueStreamLifecycle(task) {
+        const run = streamLifecycleQueue.then(task, task);
+        streamLifecycleQueue = run.catch((err) => {
+            console.error('[main] stream lifecycle handler error:', err);
+        });
+        return run;
+    }
 
     function clearWhipGraceTimer() {
         if (whipGraceTimerId !== null) {
@@ -163,6 +173,11 @@ async function bootstrap() {
         playbackGen += 1;
         state.obsPreviewActive = false;
 
+        if (pendingViewerP2p) {
+            const pendingP2p = pendingViewerP2p;
+            pendingViewerP2p = null;
+            pendingP2p.close();
+        }
         if (activeViewerP2p) {
             const p2p = activeViewerP2p;
             activeViewerP2p = null;
@@ -492,6 +507,11 @@ async function bootstrap() {
         const targetSid = stream.stream_id;
         const myGen = ++playbackGen;
 
+        if (pendingViewerP2p) {
+            const oldPendingP2p = pendingViewerP2p;
+            pendingViewerP2p = null;
+            oldPendingP2p.close();
+        }
         if (!makeBeforeBreak && activeViewerP2p) {
             activeViewerP2p.close();
             activeViewerP2p = null;
@@ -506,11 +526,38 @@ async function bootstrap() {
             activeViewerWhep = null;
             await old.stop().catch(() => {});
         }
+        if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) {
+            return;
+        }
 
         const nextWhep = new WhepPlayer();
         pendingViewerWhep = nextWhep;
+        let pendingStream = null;
+        let transportConnected = !makeBeforeBreak;
         let swapped = false;
         const whepUrl = `/rtc/whep/${encodeURIComponent(roomId)}?stream_id=${encodeURIComponent(targetSid)}`;
+
+        const commitSwap = () => {
+            if (swapped || !pendingStream || !transportConnected) return;
+            if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) return;
+            swapped = true;
+            if (pendingViewerWhep === nextWhep) {
+                pendingViewerWhep = null;
+            }
+            stagePlayer.attachRemoteStream(pendingStream, stream.started_at, {
+                preserveAudioState: makeBeforeBreak,
+            });
+            const prevWhep = activeViewerWhep;
+            activeViewerWhep = nextWhep;
+            if (prevWhep && prevWhep !== nextWhep) {
+                prevWhep.stop().catch(() => {});
+            }
+            if (activeViewerP2p) {
+                activeViewerP2p.close();
+                activeViewerP2p = null;
+            }
+            refreshStatsOnce();
+        };
 
         try {
             await nextWhep.start({
@@ -520,24 +567,30 @@ async function bootstrap() {
                     if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) {
                         return;
                     }
-                    if (!swapped) {
-                        swapped = true;
+                    pendingStream = remoteStream;
+                    commitSwap();
+                },
+                onConnectionStateChange: (connState) => {
+                    if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) {
+                        return;
+                    }
+                    if (connState === 'connected') {
+                        transportConnected = true;
+                        commitSwap();
+                    } else if (connState === 'failed' && !swapped) {
                         if (pendingViewerWhep === nextWhep) {
                             pendingViewerWhep = null;
                         }
-                        stagePlayer.attachRemoteStream(remoteStream, stream.started_at, {
-                            preserveAudioState: makeBeforeBreak,
-                        });
-                        const prevWhep = activeViewerWhep;
-                        activeViewerWhep = nextWhep;
-                        if (prevWhep && prevWhep !== nextWhep) {
-                            prevWhep.stop().catch(() => {});
-                        }
-                        if (activeViewerP2p) {
-                            activeViewerP2p.close();
-                            activeViewerP2p = null;
-                        }
-                        refreshStatsOnce();
+                        nextWhep.stop().catch(() => {});
+                    }
+                },
+                onIceConnectionStateChange: (iceState, pc) => {
+                    if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) {
+                        return;
+                    }
+                    if ((iceState === 'connected' || iceState === 'completed') && (!pc || !('connectionState' in pc))) {
+                        transportConnected = true;
+                        commitSwap();
                     }
                 },
             });
@@ -547,8 +600,14 @@ async function bootstrap() {
                     pendingViewerWhep = null;
                 }
                 await nextWhep.stop().catch(() => {});
-            } else if (swapped && pendingViewerWhep === nextWhep) {
-                pendingViewerWhep = null;
+            } else {
+                if (nextWhep.session?.pc?.connectionState === 'connected') {
+                    transportConnected = true;
+                    commitSwap();
+                }
+                if (swapped && pendingViewerWhep === nextWhep) {
+                    pendingViewerWhep = null;
+                }
             }
         } catch (err) {
             if (pendingViewerWhep === nextWhep) {
@@ -570,12 +629,17 @@ async function bootstrap() {
             pendingViewerWhep = null;
             await oldPending.stop().catch(() => {});
         }
+        if (pendingViewerP2p) {
+            const oldPendingP2p = pendingViewerP2p;
+            pendingViewerP2p = null;
+            oldPendingP2p.close();
+        }
         if (!makeBeforeBreak && activeViewerWhep) {
             const old = activeViewerWhep;
             activeViewerWhep = null;
             await old.stop().catch(() => {});
         }
-        if (activeViewerP2p) {
+        if (!makeBeforeBreak && activeViewerP2p) {
             activeViewerP2p.close();
             activeViewerP2p = null;
         }
@@ -584,8 +648,36 @@ async function bootstrap() {
         }
 
         const nextP2p = new P2pViewerManager();
-        activeViewerP2p = nextP2p;
+        if (makeBeforeBreak) {
+            pendingViewerP2p = nextP2p;
+        } else {
+            activeViewerP2p = nextP2p;
+        }
+        let pendingStream = null;
+        let transportConnected = !makeBeforeBreak;
         let swapped = false;
+
+        const commitSwap = () => {
+            if (swapped || !pendingStream || !transportConnected) return;
+            if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) return;
+            swapped = true;
+            if (pendingViewerP2p === nextP2p) {
+                pendingViewerP2p = null;
+            }
+            if (activeViewerP2p && activeViewerP2p !== nextP2p) {
+                activeViewerP2p.close();
+            }
+            activeViewerP2p = nextP2p;
+            stagePlayer.attachRemoteStream(pendingStream, stream.started_at, {
+                preserveAudioState: makeBeforeBreak,
+            });
+            if (activeViewerWhep) {
+                const oldWhep = activeViewerWhep;
+                activeViewerWhep = null;
+                oldWhep.stop().catch(() => {});
+            }
+            refreshStatsOnce();
+        };
 
         nextP2p.start({
             streamId: targetSid,
@@ -595,26 +687,23 @@ async function bootstrap() {
                 if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) {
                     return;
                 }
-                if (!swapped) {
-                    swapped = true;
-                    stagePlayer.attachRemoteStream(remoteStream, stream.started_at, {
-                        preserveAudioState: makeBeforeBreak,
-                    });
-                    if (activeViewerWhep) {
-                        const oldWhep = activeViewerWhep;
-                        activeViewerWhep = null;
-                        oldWhep.stop().catch(() => {});
-                    }
-                    refreshStatsOnce();
-                }
+                pendingStream = remoteStream;
+                commitSwap();
             },
             onConnected: () => {
-                if (myGen === playbackGen) {
-                    refreshStatsOnce();
+                if (myGen !== playbackGen || state.activeStream?.stream_id !== targetSid) {
+                    return;
                 }
+                transportConnected = true;
+                commitSwap();
+                refreshStatsOnce();
             },
             onFailed: (reason) => {
                 console.warn(`[main] P2P viewer connection failed (${reason}); awaiting SFU fallback`);
+                if (!swapped && pendingViewerP2p === nextP2p) {
+                    pendingViewerP2p = null;
+                    nextP2p.close();
+                }
             },
         });
     }
@@ -781,6 +870,8 @@ async function bootstrap() {
         isHydratingRoom = true;
         pendingStreamEvents = [];
         try {
+            await streamLifecycleQueue;
+            if (myHydrationGen !== hydrationGen || state.unloaded) return;
             const detail = await fetchRoomDetail(roomId);
             if (myHydrationGen !== hydrationGen || state.unloaded) return;
 
@@ -955,13 +1046,19 @@ async function bootstrap() {
         broadcastPanel.setCover(state.coverUrl);
     });
 
-    ws.on('stream_started', async (data) => {
+    ws.on('stream_started', (data) => {
         if (!data?.stream_id) return;
         if (isHydratingRoom) {
             pendingStreamEvents.push({ type: 'stream_started', data });
             return;
         }
-        await handleStreamStarted(data);
+        enqueueStreamLifecycle(async () => {
+            if (isHydratingRoom) {
+                pendingStreamEvents.push({ type: 'stream_started', data });
+                return;
+            }
+            await handleStreamStarted(data);
+        });
     });
 
     async function handleStreamStarted(data) {
@@ -986,10 +1083,15 @@ async function bootstrap() {
             await cleanupHostBroadcast();
         }
 
+        const sameStartedAt =
+            !data.started_at ||
+            !state.activeStream?.started_at ||
+            state.activeStream.started_at === data.started_at;
         if (
             state.isLive &&
             state.activeStream?.stream_id === data.stream_id &&
-            state.liveMode === data.transport_mode
+            state.liveMode === data.transport_mode &&
+            sameStartedAt
         ) {
             return;
         }
@@ -1054,13 +1156,19 @@ async function bootstrap() {
         refreshStatsOnce();
     }
 
-    ws.on('stream_mode_changed', async (data) => {
+    ws.on('stream_mode_changed', (data) => {
         if (!data?.stream_id) return;
         if (isHydratingRoom) {
             pendingStreamEvents.push({ type: 'stream_mode_changed', data });
             return;
         }
-        await handleStreamModeChanged(data);
+        enqueueStreamLifecycle(async () => {
+            if (isHydratingRoom) {
+                pendingStreamEvents.push({ type: 'stream_mode_changed', data });
+                return;
+            }
+            await handleStreamModeChanged(data);
+        });
     });
 
     async function handleStreamEnded(data) {
@@ -1074,12 +1182,18 @@ async function bootstrap() {
         resetStageToOffline();
     }
 
-    ws.on('stream_ended', async (data) => {
+    ws.on('stream_ended', (data) => {
         if (isHydratingRoom) {
             pendingStreamEvents.push({ type: 'stream_ended', data });
             return;
         }
-        await handleStreamEnded(data);
+        enqueueStreamLifecycle(async () => {
+            if (isHydratingRoom) {
+                pendingStreamEvents.push({ type: 'stream_ended', data });
+                return;
+            }
+            await handleStreamEnded(data);
+        });
     });
 
     ws.on('rtc_peer_join', (data) => {
@@ -1105,8 +1219,9 @@ async function bootstrap() {
 
     ws.on('rtc_offer', (data) => {
         if (!data || !state.activeStream || data.stream_id !== state.activeStream.stream_id) return;
-        if (!state.isBrowserBroadcasting && activeViewerP2p) {
-            activeViewerP2p.handleOffer(data.from_user_id, data.sdp);
+        const viewerP2p = pendingViewerP2p || activeViewerP2p;
+        if (!state.isBrowserBroadcasting && viewerP2p) {
+            viewerP2p.handleOffer(data.from_user_id, data.sdp);
         }
     });
 
@@ -1119,10 +1234,11 @@ async function bootstrap() {
 
     ws.on('rtc_ice', (data) => {
         if (!data || !state.activeStream || data.stream_id !== state.activeStream.stream_id) return;
+        const viewerP2p = pendingViewerP2p || activeViewerP2p;
         if (state.isBrowserBroadcasting) {
             p2pHost.handleIce(data.from_user_id, data.candidate);
-        } else if (activeViewerP2p) {
-            activeViewerP2p.handleIce(data.from_user_id, data.candidate);
+        } else if (viewerP2p) {
+            viewerP2p.handleIce(data.from_user_id, data.candidate);
         }
     });
 
@@ -1152,6 +1268,8 @@ async function bootstrap() {
         stopStatsPolling();
         clearWhipGraceTimer();
         p2pHost.closeAll();
+        pendingViewerP2p?.close();
+        pendingViewerP2p = null;
         activeViewerP2p?.close();
         activeViewerP2p = null;
         whip.stop({ keepalive: true }).catch(() => {});

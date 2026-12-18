@@ -763,7 +763,8 @@ export class BroadcastPanel {
     }
 
     async _startMicSafely() {
-        if (!this.capture || !this.prefs.micAudio || this.capture.isBroadcasting) return;
+        if (!this.capture || !this.prefs.micAudio) return;
+        const isLive = Boolean(this.capture.isBroadcasting);
         const sessionGen = this._previewSessionGen;
         const micSeq = ++this._micPreviewSeq;
         try {
@@ -773,13 +774,28 @@ export class BroadcastPanel {
                 gain: this.prefs.micGain / 100,
                 localMonitor: this.localMonitor,
             });
-            if (!this._isPreviewSessionValid(sessionGen) || micSeq !== this._micPreviewSeq || !this.prefs.micAudio) {
-                await this._releaseStalePreview({ sessionGen, stopMic: true, acquiredStream: stream });
+            if (!stream) return;
+            const stale = isLive
+                ? (micSeq !== this._micPreviewSeq || !this.prefs.micAudio)
+                : (!this._isPreviewSessionValid(sessionGen) || micSeq !== this._micPreviewSeq || !this.prefs.micAudio);
+            if (stale) {
+                if (isLive && this.capture.micStream === stream) {
+                    this.capture.stopMicPreview();
+                } else {
+                    await this._releaseStalePreview({ sessionGen, stopMic: true, acquiredStream: stream });
+                }
                 return;
             }
             await this._refreshDeviceLists();
-            if (!this._isPreviewSessionValid(sessionGen) || micSeq !== this._micPreviewSeq || !this.prefs.micAudio) {
-                await this._releaseStalePreview({ sessionGen, stopMic: true, acquiredStream: stream });
+            const staleAfterList = isLive
+                ? (micSeq !== this._micPreviewSeq || !this.prefs.micAudio)
+                : (!this._isPreviewSessionValid(sessionGen) || micSeq !== this._micPreviewSeq || !this.prefs.micAudio);
+            if (staleAfterList) {
+                if (isLive && this.capture.micStream === stream) {
+                    this.capture.stopMicPreview();
+                } else {
+                    await this._releaseStalePreview({ sessionGen, stopMic: true, acquiredStream: stream });
+                }
             }
         } catch (err) {
             console.warn('[broadcast-panel] mic preview unavailable:', err);
@@ -821,6 +837,7 @@ export class BroadcastPanel {
                 fps: this.prefs.fps,
                 systemAudio: this.prefs.sysAudio,
             });
+            if (!stream) return;
             if (!this._isPreviewSessionValid(sessionGen) || videoSeq !== this._videoPreviewSeq || this.prefs.source !== 'screen') {
                 await this._releaseStalePreview({ sessionGen, stopVideo: true, acquiredStream: stream });
                 return;
@@ -846,6 +863,7 @@ export class BroadcastPanel {
                 resolution: this.prefs.res,
                 fps: this.prefs.fps,
             });
+            if (!stream) return;
             if (!this._isPreviewSessionValid(sessionGen) || videoSeq !== this._videoPreviewSeq || this.prefs.source !== 'camera') {
                 await this._releaseStalePreview({ sessionGen, stopVideo: true, acquiredStream: stream });
                 return;

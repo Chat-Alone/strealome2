@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::model::chat::Event as ChatEvent;
 use crate::service::media::RoomCover;
+use crate::service::room::RoomError;
 
 use super::{AppState, Jwt, Response};
 
@@ -129,9 +130,21 @@ pub async fn put_cover(
 
     let cover = RoomCover::new(body, mime);
     let cover_url = format!("/room/{}/cover?v={}", room.share_link(), cover.etag);
-    room.set_cover(cover);
+    let committed_room = match state.rooms.set_cover_if_host(&room_id, jwt.sub, cover) {
+        Ok(r) => r,
+        Err(RoomError::RoomNotFound) => {
+            return (StatusCode::NOT_FOUND, "Room not found").into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::FORBIDDEN,
+                "Only the host can update the room cover",
+            )
+                .into_response();
+        }
+    };
 
-    if let Err(e) = room
+    if let Err(e) = committed_room
         .sync_event(jwt.sub, ChatEvent::room_cover_updated(Some(cover_url.clone())))
         .await
     {
@@ -149,18 +162,19 @@ pub async fn delete_cover(
     State(state): State<AppState>,
     Path(room_id): Path<String>,
 ) -> AxumResponse {
-    let Ok(room) = state.rooms.get_room_by_link(&room_id) else {
-        return (StatusCode::NOT_FOUND, "Room not found").into_response();
+    let room = match state.rooms.clear_cover_if_host(&room_id, jwt.sub) {
+        Ok(r) => r,
+        Err(RoomError::RoomNotFound) => {
+            return (StatusCode::NOT_FOUND, "Room not found").into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::FORBIDDEN,
+                "Only the host can delete the room cover",
+            )
+                .into_response();
+        }
     };
-    if room.host_id() != jwt.sub {
-        return (
-            StatusCode::FORBIDDEN,
-            "Only the host can delete the room cover",
-        )
-            .into_response();
-    }
-
-    room.clear_cover();
     if let Err(e) = room
         .sync_event(jwt.sub, ChatEvent::room_cover_updated(None))
         .await
