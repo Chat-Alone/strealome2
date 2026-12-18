@@ -8,6 +8,19 @@ function findRoomCard(page: Page, roomId: string) {
     .filter({ has: page.locator(`button.join-room-card-btn[data-room-id="${roomId}"]`) });
 }
 
+async function waitForLiveMicTrack(page: Page) {
+  await expect
+    .poll(async () => {
+      return page.evaluate(() => {
+        const gumTracks =
+          (window as unknown as { __trackedGumTracks?: MediaStreamTrack[] }).__trackedGumTracks ??
+          [];
+        return gumTracks.some((t) => t.kind === 'audio' && t.readyState === 'live');
+      });
+    })
+    .toBe(true);
+}
+
 test('camera preview cleanup, screen P2P live, live controls, and stop broadcast', async ({
   server,
   createClient,
@@ -67,6 +80,10 @@ test('camera preview cleanup, screen P2P live, live controls, and stop broadcast
       await alice.page.locator('#broadcastBtn').click();
       await expect(alice.page.locator('#broadcastModal')).toBeVisible();
 
+      // Wait for BroadcastPanel.open() initial device enumeration and mic preview to finish
+      // before switching source so open() cannot start an overlapping camera preview.
+      await waitForLiveMicTrack(alice.page);
+
       await alice.page.locator('[data-source="camera"]').click();
 
       const camPreview = await waitForVideoPlaying(alice.page, '#previewVideo');
@@ -124,7 +141,21 @@ test('camera preview cleanup, screen P2P live, live controls, and stop broadcast
       await alice.page.locator('#broadcastBtn').click();
       await expect(alice.page.locator('#broadcastModal')).toBeVisible();
 
+      // Step 1 persisted source='camera'; wait for BroadcastPanel.open() to finish starting
+      // camera + mic previews before switching to screen so late camera resolution cannot clobber it.
+      await waitForVideoPlaying(alice.page, '#previewVideo');
+      await waitForLiveMicTrack(alice.page);
+
       await alice.page.locator('[data-source="screen"]').click();
+      await expect
+        .poll(async () => {
+          return alice.page.evaluate(() => {
+            const video = document.querySelector('#previewVideo') as HTMLVideoElement | null;
+            return video?.srcObject === null;
+          });
+        })
+        .toBe(true);
+      await expect(alice.page.locator('#pickScreenPreviewBtn')).toBeVisible();
       await alice.page.locator('#pickScreenPreviewBtn').click();
 
       const screenPreview = await waitForVideoPlaying(alice.page, '#previewVideo');
